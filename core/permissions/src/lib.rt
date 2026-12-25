@@ -1,0 +1,91 @@
+//! What a member may do in a server and in one of its channels, as Discord's documentation computes it.
+//!
+//! A set of permissions is a `u64` with a bit for each. `ALL` has every bit, so it includes
+//! permissions that Discord adds later.
+//!
+//! Two of Discord's rules are left to the caller: a member in a timeout keeps only View Channel and
+//! Read Message History, and without Send Messages the permissions that need it have no effect.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub const ALL: u64 = 0xffff_ffff_ffff_ffff;
+pub const ADMINISTRATOR: u64 = 1 << 3;
+pub const VIEW_CHANNEL: u64 = 1 << 10;
+
+#[derive(Clone, Copy)]
+pub struct Role {
+    pub id: u64,
+    pub permissions: u64,
+}
+
+/// A channel's override for a role or a member.
+#[derive(Clone, Copy)]
+pub struct Overwrite {
+    pub is_member: bool,
+    /// The role's or the member's.
+    pub id: u64,
+    pub allow: u64,
+    pub deny: u64,
+}
+
+/// `everyone` is the permissions of the @everyone role, and `roles` has only the member's other roles.
+pub fn in_server(is_owner: bool, everyone: u64, roles: &[Role]) -> u64
+    ensures { result ≡ specs.in_server is_owner everyone roles.now }
+{
+    if is_owner {
+        return ALL;
+    }
+    let mut granted = everyone;
+    for &role in roles {
+        granted = granted | role.permissions;
+    }
+    if granted & ADMINISTRATOR != 0 { ALL } else { granted }
+}
+
+fn has_role(roles: &[Role], id: u64) -> bool
+    ensures { result ≡ specs.has_role roles.now id }
+{
+    for &role in roles {
+        if role.id == id {
+            return true;
+        }
+    }
+    false
+}
+
+fn apply(granted: u64, allow: u64, deny: u64) -> u64
+    ensures { result ≡ specs.apply granted allow deny }
+{
+    granted & !deny | allow
+}
+
+/// `base` is what `in_server` gave. The @everyone role has the server's own ID.
+pub fn in_channel(base: u64, server: u64, member: u64, roles: &[Role], overwrites: &[Overwrite]) -> u64
+    ensures { result ≡ specs.in_channel base server member roles.now overwrites.now }
+{
+    if base & ADMINISTRATOR != 0 {
+        return ALL;
+    }
+    let (mut everyone_allow, mut everyone_deny) = (0, 0);
+    let (mut roles_allow, mut roles_deny) = (0, 0);
+    let (mut member_allow, mut member_deny) = (0, 0);
+    for &it in overwrites {
+        if it.is_member {
+            if it.id == member {
+                member_allow = member_allow | it.allow;
+                member_deny = member_deny | it.deny;
+            }
+        } else if it.id == server {
+            everyone_allow = everyone_allow | it.allow;
+            everyone_deny = everyone_deny | it.deny;
+        } else if has_role(roles, it.id) {
+            roles_allow = roles_allow | it.allow;
+            roles_deny = roles_deny | it.deny;
+        }
+    }
+    let granted = apply(base, everyone_allow, everyone_deny);
+    let granted = apply(granted, roles_allow, roles_deny);
+    let granted = apply(granted, member_allow, member_deny);
+    if granted & VIEW_CHANNEL == 0 { 0 } else { granted }
+}

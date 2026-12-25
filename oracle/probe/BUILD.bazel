@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "probe",
+    deps = [
+        "//core/frame",
+        "//core/permissions",
+        "//core/snowflake",
+        "@rattle//library/std",
+    ],
+)

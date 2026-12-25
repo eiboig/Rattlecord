@@ -1,0 +1,59 @@
+-- What each step of the rate limiter may do. Times are in milliseconds.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ratelimit.types use Bucket, Global
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub latest : ℕ
+latest = 2 ^ 64 - 1
+
+abbrev pub is_ready : Bucket → (now : ℕ) → Bool
+is_ready it now = leb it.blocked_until now && (leb it.resets_at now || ltb it.used it.limit)
+
+-- A request starts only after any block, and only within the window's limit. The first of a new
+-- window goes alone, since the limit isn't known before its answer.
+abbrev pub Takes : (old : Bucket) (now : ℕ) (new : Bucket) → Bool → Type 0
+Takes old now new true =
+    old.blocked_until ≤ now
+    × (now < old.resets_at → (new.used ≡ old.used + 1) × (new.limit ≡ old.limit) × (new.resets_at ≡ old.resets_at))
+    × (old.resets_at ≤ now → (new.used ≡ 1) × (new.limit ≡ 1) × (new.resets_at ≡ latest))
+    × new.used ≤ new.limit
+    × (new.blocked_until ≡ old.blocked_until)
+Takes old now new false = (new ≡ old) × (old.blocked_until ≤ now → now < old.resets_at × old.limit ≤ old.used)
+
+abbrev pub Answers : (old : Bucket) (now limit remaining reset_after : ℕ) (new : Bucket) → Type 0
+Answers old now limit remaining reset_after new =
+    (new.limit ≡ limit)
+    × old.used ≤ new.used
+    × limit ≤ new.used + remaining
+    × (now + reset_after ≤ latest → new.resets_at ≡ now + reset_after)
+    × (new.blocked_until ≡ old.blocked_until)
+
+abbrev pub Blocks : (old : Bucket) (now retry_after : ℕ) (new : Bucket) → Type 0
+Blocks old now retry_after new =
+    (now + retry_after ≤ latest → now + retry_after ≤ new.blocked_until)
+    × old.blocked_until ≤ new.blocked_until
+    × (new.used ≡ old.used)
+    × (new.limit ≡ old.limit)
+    × (new.resets_at ≡ old.resets_at)
+
+-- ---- The global limit
+
+-- The times that still count at `now`: those less than a second ago.
+abbrev pub recent : (now : ℕ) → List ℕ → List ℕ
+recent _ [] = []
+recent now (time ∷ rest) = cond (ltb now (time + 1000)) [ time ] [] ++ recent now rest
+
+abbrev pub TakesGlobal : (old : Global) (now : ℕ) (new : Global) → Bool → Type 0
+TakesGlobal old now new true =
+    old.blocked_until ≤ now
+    × (new.started ≡ recent now old.started ++ [ now ])
+    × length new.started ≤ 50
+    × (new.blocked_until ≡ old.blocked_until)
+TakesGlobal old now new false =
+    (new.blocked_until ≡ old.blocked_until)
+    × (old.blocked_until ≤ now → 50 ≤ length (recent now old.started))

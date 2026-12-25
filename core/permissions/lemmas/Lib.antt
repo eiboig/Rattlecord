@@ -1,0 +1,47 @@
+-- The promises that a bot leans on, as theorems about the specification.
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌-◌, ◌<◌, ◌^◌
+from Rattle.permissions.specs use
+    administrator, all_permissions, allowed, apply, apply_picked, denied, for_everyone, for_member,
+    for_roles, has, in_channel, in_server, overridden, unless_hidden, view_channel, with_roles
+from Rattle.permissions.types use Overwrite, Role
+from native.Bits use test_bit, test_bit-bit_and, test_bit-bit_or
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The owner has every permission.
+pub owner_has_all : (everyone : ℕ) (roles : List Role) → in_server true everyone roles ≡ all_permissions
+owner_has_all _ _ = refl
+
+-- So does anyone with Administrator, from any role, in the server and in each channel.
+pub admin_has_all : (is_owner : Bool) (everyone : ℕ) (roles : List Role)
+    → has (with_roles everyone roles) administrator ≡ true
+    → in_server is_owner everyone roles ≡ all_permissions
+admin_has_all true _ _ _ = refl
+admin_has_all false everyone roles is_admin =
+    ap (λ it. cond it all_permissions (with_roles everyone roles)) is_admin
+
+pub admin_in_channel : (base server member : ℕ) (roles : List Role) (overwrites : List Overwrite)
+    → has base administrator ≡ true
+    → in_channel base server member roles overwrites ≡ all_permissions
+admin_in_channel base server member roles overwrites is_admin =
+    ap (λ it. cond it all_permissions (unless_hidden (overridden base server member roles overwrites))) is_admin
+
+-- Without View Channel, nothing is left.
+pub hidden_has_none : (base server member : ℕ) (roles : List Role) (overwrites : List Overwrite)
+    → has base administrator ≡ false
+    → has (overridden base server member roles overwrites) view_channel ≡ false
+    → in_channel base server member roles overwrites ≡ 0
+hidden_has_none base server member roles overwrites no_admin hidden =
+    ap (λ it. cond it all_permissions (unless_hidden (overridden base server member roles overwrites))) no_admin
+    ∙ ap (λ it. cond it (overridden base server member roles overwrites) 0) hidden
+
+-- What the member's own overrides allow is granted, whatever the roles' say.
+pub member_allow_wins : (base server member : ℕ) (roles : List Role) (overwrites : List Overwrite) (i : ℕ)
+    → test_bit (allowed (for_member member) 0 overwrites) i ≡ true
+    → test_bit (overridden base server member roles overwrites) i ≡ true
+member_allow_wins base server member roles overwrites i allows =
+    let before : ℕ = apply_picked (for_roles server roles) (apply_picked (for_everyone server) base overwrites) overwrites in
+    let kept : ℕ = bit_and before (all_permissions - denied (for_member member) 0 overwrites) in
+    test_bit-bit_or kept (allowed (for_member member) 0 overwrites) i ∙ grind_qf (allows)

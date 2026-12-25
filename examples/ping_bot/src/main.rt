@@ -1,0 +1,228 @@
+//! Answers `!ping` with "pong". The edge starts it, and it stops when its input ends.
+
+#![targets("x86_64-linux")]
+
+use frame::Decoded;
+use json::Json;
+use ratelimit::{Bucket, Global};
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+const HELLO: u8 = 0;
+const GATEWAY_EVENT: u8 = 1;
+const HTTP_RESULT: u8 = 2;
+const TICK: u8 = 3;
+const HTTP_REQUEST: u8 = 128;
+const VERSION: u64 = 1;
+const POST: u8 = 1;
+
+const STOPPED: u8 = 0;
+const IO_FAILED: u8 = 1;
+const BAD_FRAME: u8 = 2;
+
+/// How many channels it answers in at once, so that a flood can't use up memory.
+const MAX_CHANNELS: usize = 1024;
+
+#[derive(Drop)]
+struct Channel {
+    id: u64,
+    bucket: Bucket,
+    waiting: u32,
+}
+
+#[derive(Drop)]
+struct Bot {
+    now: u64,
+    channels: Vec<Channel>,
+    global: Global,
+}
+
+fn number(bytes: &[u8], at: usize, size: usize) -> u64 {
+    let mut value: u64 = 0;
+    let mut i = 0;
+    while i < size {
+        let byte = match bytes.get(at.wrapping_add(i)) {
+            Some(byte) => *byte,
+            None => 0,
+        };
+        value = value.wrapping_mul(256).wrapping_add(byte as u64);
+        i += 1;
+    }
+    value
+}
+
+/// The bytes from `at`, or none if it is past the end.
+fn from(bytes: &[u8], at: usize) -> &[u8] {
+    if at <= bytes.len() { &bytes[at..] } else { &bytes[bytes.len()..] }
+}
+
+fn push_field(out: &mut Vec<u8>, bytes: &[u8]) {
+    let size = (bytes.len() % 4_294_967_296) as u32;
+    out.extend_from_slice(&size.to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+/// The channel to answer in, if the event is a person's `!ping`.
+fn pinged(payload: &[u8]) -> Option<u64> {
+    let name_size = number(payload, 8, 4) as usize;
+    let after_name = from(payload, 12);
+    if name_size > after_name.len() || &after_name[..name_size] != b"MESSAGE_CREATE" {
+        return None;
+    }
+    let event = json::parse(&after_name[name_size..])?;
+    if let Some(Json::Bool(true)) = json::get(json::get(&event, b"author")?, b"bot") {
+        return None;
+    }
+    if json::text(json::get(&event, b"content")?)? != b"!ping" {
+        return None;
+    }
+    snowflake::parse(json::text(json::get(&event, b"channel_id")?)?)
+}
+
+fn request(channel: u64) -> Vec<u8> {
+    let mut path = Vec::new();
+    path.extend_from_slice(b"channels/");
+    path.extend_from_slice(&snowflake::print(channel));
+    path.extend_from_slice(b"/messages");
+    let mut out = Vec::new();
+    // The channel is the request's id, so that its answer finds the bucket.
+    out.extend_from_slice(&channel.to_be_bytes());
+    out.push(POST);
+    push_field(&mut out, &path);
+    push_field(&mut out, &path);
+    out.extend_from_slice(b"{\"content\":\"pong\"}");
+    out
+}
+
+impl Bot {
+    fn on_event(&mut self, payload: &[u8]) {
+        let Some(id) = pinged(payload) else {
+            return;
+        };
+        for channel in &mut self.channels {
+            if channel.id == id {
+                if channel.waiting < 8 {
+                    channel.waiting += 1;
+                }
+                return;
+            }
+        }
+        let mut new = Channel { id, bucket: Bucket::new(), waiting: 1 };
+        if self.channels.len() < MAX_CHANNELS {
+            self.channels.push(new);
+            return;
+        }
+        // A bucket with nothing to say may go. One whose window or block still runs may not.
+        for channel in &mut self.channels {
+            let bucket = &channel.bucket;
+            if channel.waiting == 0 && bucket.resets_at <= self.now && bucket.blocked_until <= self.now {
+                std::mem::swap(channel, &mut new);
+                return;
+            }
+        }
+    }
+
+    fn on_result(&mut self, payload: &[u8]) {
+        let (id, status) = (number(payload, 0, 8), number(payload, 8, 2));
+        let flags = number(payload, 10, 1);
+        let limit = number(payload, 11, 4) as u32;
+        let remaining = number(payload, 15, 4) as u32;
+        let (reset_after, retry_after) = (number(payload, 19, 8), number(payload, 27, 8));
+        if status == 429 && flags / 16 % 2 == 1 {
+            self.global.block(self.now, retry_after);
+        }
+        for channel in &mut self.channels {
+            if channel.id == id {
+                if flags % 8 == 7 {
+                    channel.bucket.answered(self.now, limit, remaining, reset_after);
+                } else {
+                    channel.bucket.unanswered(self.now);
+                }
+                if status == 429 {
+                    channel.bucket.block(self.now, retry_after);
+                    // It wasn't sent, so it waits again.
+                    if channel.waiting < 8 {
+                        channel.waiting += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The channels whose requests may start now.
+    fn ready(&mut self) -> Vec<u64> {
+        let mut ready = Vec::new();
+        for channel in &mut self.channels {
+            while channel.waiting > 0 {
+                if !channel.bucket.is_ready(self.now) || !self.global.take(self.now) {
+                    break;
+                }
+                let _ = channel.bucket.take(self.now);
+                channel.waiting -= 1;
+                ready.push(channel.id);
+            }
+        }
+        ready
+    }
+}
+
+#[unconfined]
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno> {
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut bot = Bot { now: 0, channels: Vec::new(), global: Global::new() };
+    let mut input = Vec::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let mut start = 0;
+        while start <= input.len() {
+            match frame::decode(&input[start..]) {
+                Decoded::Incomplete => break,
+                Decoded::TooLarge => return BAD_FRAME,
+                Decoded::Frame { kind, payload, taken } => {
+                    start += taken;
+                    match kind {
+                        HELLO => {
+                            if number(&payload, 0, 2) != VERSION {
+                                return BAD_FRAME;
+                            }
+                        }
+                        GATEWAY_EVENT => bot.on_event(&payload),
+                        HTTP_RESULT => bot.on_result(&payload),
+                        TICK => bot.now = number(&payload, 0, 8),
+                        _ => {}
+                    }
+                }
+            }
+            // A time of 0 means that no tick has come yet.
+            if bot.now > 0 {
+                for channel in bot.ready() {
+                    let payload = request(channel);
+                    if payload.len() > frame::MAX_PAYLOAD {
+                        return BAD_FRAME;
+                    }
+                    if let Err(_) = write_all(&frame::encode(HTTP_REQUEST, &payload)) {
+                        return IO_FAILED;
+                    }
+                }
+            }
+        }
+        let mut left = Vec::new();
+        left.extend_from_slice(&input[start..]);
+        input = left;
+        match io::read(INPUT, &mut buffer) {
+            Ok(0) => return STOPPED,
+            Ok(count) => input.extend_from_slice(&buffer[..count]),
+            Err(_) => return IO_FAILED,
+        }
+    }
+}

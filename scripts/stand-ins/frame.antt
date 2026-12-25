@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ
+from std.List use List
+pub record Frame-Fields : Type 0 where
+  pub kind : ℕ
+  pub payload : List ℕ
+  pub taken : ℕ
+pub data Decoded : Type 0 where
+  Frame : Frame-Fields → Decoded
+  Incomplete : Decoded
+  TooLarge : Decoded

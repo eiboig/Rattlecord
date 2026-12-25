@@ -1,0 +1,6 @@
+pub from std.Option use Option, none as None, some as Some
+pub from std.Bool use Bool, cond, false, true
+
+pub data Result (T E : Type 0) : Type 0 where
+  Ok : T → Result T E
+  Err : E → Result T E

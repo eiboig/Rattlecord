@@ -1,0 +1,34 @@
+-- What the steps of `Global` add up to: at most 50 requests start in any one second.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.ratelimit.specs use recent
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A history has the times of the requests that started, newest first. Each step was allowed when at most
+-- 50, itself included, were less than a second old. A clock that goes back breaks nothing.
+abbrev pub Allowed : List ℕ → Type 0
+Allowed [] = Unit {0}
+Allowed (now ∷ earlier) = suc (length (recent now earlier)) ≤ 50 × Allowed earlier
+
+-- The requests of the second that starts at `start`.
+abbrev pub in_second : (start : ℕ) → List ℕ → List ℕ
+in_second _ [] = []
+in_second start (time ∷ rest) =
+    cond (leb start time && ltb time (start + 1000)) [ time ] [] ++ in_second start rest
+
+-- At a time in that second, all of its earlier requests are recent.
+second_is_recent : (start now : ℕ) (earlier : List ℕ)
+    → now < start + 1000
+    → length (in_second start earlier) ≤ length (recent now earlier)
+second_is_recent _ _ [] _ = omega
+second_is_recent start now (time ∷ rest) h = grind (second_is_recent start now rest h)
+
+pub at_most_50_a_second : (start : ℕ) (history : List ℕ)
+    → Allowed history
+    → length (in_second start history) ≤ 50
+at_most_50_a_second _ [] _ = omega
+at_most_50_a_second start (time ∷ rest) (few, before) =
+    grind (at_most_50_a_second start rest before, second_is_recent start time rest)

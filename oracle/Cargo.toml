@@ -1,0 +1,14 @@
+[package]
+name = "rattlecord-oracle"
+version = "0.1.0"
+edition = "2024"
+description = "Compares the Rattle core with Twilight"
+publish = false
+
+[dev-dependencies]
+fastrand = "2"
+twilight-model = "0.18"
+twilight-util = { version = "0.18", features = ["permission-calculator", "snowflake"] }
+
+[lints.rust]
+unsafe_code = "forbid"

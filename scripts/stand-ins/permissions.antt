@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool
+pub record Role : Type 0 where
+  pub id : ℕ
+  pub permissions : ℕ
+pub record Overwrite : Type 0 where
+  pub is_member : Bool
+  pub id : ℕ
+  pub allow : ℕ
+  pub deny : ℕ

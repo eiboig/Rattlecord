@@ -1,0 +1,140 @@
+//! Decides when a request may start. It has no clock: the caller gives the time, in milliseconds.
+//!
+//! A request starts only if both its route's `Bucket` and the bot's one `Global` allow it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Discord's limit for a whole bot, in each second.
+pub const GLOBAL_LIMIT: usize = 50;
+pub const GLOBAL_WINDOW: u64 = 1000;
+
+/// One of Discord's rate limit buckets.
+///
+/// Discord says how large a window is only in its answers. So a new window starts with a single
+/// request, and the others wait until that one's answer has given the limit.
+#[derive(Drop)]
+pub struct Bucket {
+    /// How many requests the window allows.
+    pub limit: u32,
+    /// How many have started in it.
+    pub used: u32,
+    /// When the window ends. It is `u64::MAX` while the first answer is awaited.
+    pub resets_at: u64,
+    /// Nothing starts before this, after a 429.
+    pub blocked_until: u64,
+}
+
+impl Bucket {
+    pub fn new() -> Bucket
+        ensures { (result.used ≡ 0) × (result.resets_at ≡ 0) × (result.blocked_until ≡ 0) }
+    {
+        Bucket { limit: 1, used: 0, resets_at: 0, blocked_until: 0 }
+    }
+
+    /// Whether `take` would allow a request. Ask this before `Global::take`, so that neither counts a
+    /// request that the other refuses.
+    pub fn is_ready(&self, now: u64) -> bool
+        ensures { result ≡ specs.is_ready self.now now }
+    {
+        self.blocked_until <= now && (self.resets_at <= now || self.used < self.limit)
+    }
+
+    /// Whether a request may start now. If so, it counts as started.
+    pub fn take(&mut self, now: u64) -> bool
+        ensures { specs.Takes self.old now self.new result }
+    {
+        if now < self.blocked_until {
+            return false;
+        }
+        if self.resets_at <= now {
+            self.limit = 1;
+            self.used = 1;
+            self.resets_at = u64::MAX;
+            return true;
+        }
+        if self.used < self.limit {
+            self.used += 1;
+            return true;
+        }
+        false
+    }
+
+    /// An answer's headers. The window's end can't pass `u64::MAX`.
+    pub fn answered(&mut self, now: u64, limit: u32, remaining: u32, reset_after: u64)
+        ensures { specs.Answers self.old now limit remaining reset_after self.new }
+    {
+        self.limit = limit;
+        // Discord may have seen requests that this bucket hasn't, such as those of an earlier run.
+        let seen = limit.saturating_sub(remaining);
+        if self.used < seen {
+            self.used = seen;
+        }
+        self.resets_at = now.saturating_add(reset_after);
+    }
+
+    /// An answer with no headers, or no answer. The next request may start at once.
+    pub fn unanswered(&mut self, now: u64)
+        ensures { (self.new.resets_at ≤ now) × (self.new.blocked_until ≡ self.old.blocked_until) }
+    {
+        if self.resets_at > now {
+            self.resets_at = now;
+        }
+    }
+
+    /// A 429. It never shortens an earlier block.
+    pub fn block(&mut self, now: u64, retry_after: u64)
+        ensures { specs.Blocks self.old now retry_after self.new }
+    {
+        let until = now.saturating_add(retry_after);
+        if self.blocked_until < until {
+            self.blocked_until = until;
+        }
+    }
+}
+
+/// The limit on all of a bot's requests. It has the times of the last ones that started, oldest first.
+#[derive(Drop)]
+pub struct Global {
+    pub started: Vec<u64>,
+    pub blocked_until: u64,
+}
+
+impl Global {
+    pub fn new() -> Global
+        ensures { (result.started ≡ []) × (result.blocked_until ≡ 0) }
+    {
+        Global { started: Vec::new(), blocked_until: 0 }
+    }
+
+    /// Whether a request may start now. If so, it counts as started.
+    pub fn take(&mut self, now: u64) -> bool
+        ensures { specs.TakesGlobal self.old now self.new result }
+    {
+        if now < self.blocked_until {
+            return false;
+        }
+        let mut recent = Vec::new();
+        for &time in &self.started {
+            // A time in the future means that the clock went back, and it still counts.
+            if now < time || now - time < GLOBAL_WINDOW {
+                recent.push(time);
+            }
+        }
+        let may_start = recent.len() < GLOBAL_LIMIT;
+        if may_start {
+            recent.push(now);
+        }
+        self.started = recent;
+        may_start
+    }
+
+    pub fn block(&mut self, now: u64, retry_after: u64)
+        ensures { (now + retry_after ≤ 2 ^ 64 - 1 → now + retry_after ≤ self.new.blocked_until) × (self.old.blocked_until ≤ self.new.blocked_until) × (self.new.started ≡ self.old.started) }
+    {
+        let until = now.saturating_add(retry_after);
+        if self.blocked_until < until {
+            self.blocked_until = until;
+        }
+    }
+}

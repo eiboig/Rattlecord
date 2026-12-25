@@ -1,0 +1,53 @@
+-- Decoding what was encoded gives the same frame, whatever comes after it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.frame.specs use Decodes, encoded, max_payload, size_bytes, stated_size
+from Rattle.frame.types use Frame, Frame-Fields, Incomplete, TooLarge
+from native.List use drop, length, length-append
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub size_is_read : (kind : ℕ) (payload rest : List ℕ)
+    → length payload ≤ max_payload
+    → stated_size (encoded kind payload ++ rest) ≡ length payload
+size_is_read kind payload rest small = omega
+
+pub encoded_length : (kind : ℕ) (payload rest : List ℕ)
+    → length (encoded kind payload ++ rest) ≡ 5 + length payload + length rest
+encoded_length kind payload rest = grind (length-append payload rest)
+
+-- So no decoder that keeps the contract can ask for more bytes, or refuse the length.
+pub is_complete : (kind : ℕ) (payload rest : List ℕ)
+    → length payload ≤ max_payload
+    → ¬ Decodes (encoded kind payload ++ rest) Incomplete
+is_complete kind payload rest small short =
+    omega (size_is_read kind payload rest small, encoded_length kind payload rest, short)
+
+pub is_not_too_large : (kind : ℕ) (payload rest : List ℕ)
+    → length payload ≤ max_payload
+    → ¬ Decodes (encoded kind payload ++ rest) TooLarge
+is_not_too_large kind payload rest small large =
+    omega (size_is_read kind payload rest small, large.1)
+
+same_front : (a b x y : List ℕ) → length a ≡ length b → a ++ x ≡ b ++ y → a ≡ b
+same_front [] [] _ _ _ _ = refl
+same_front [] (_ ∷ _) _ _ sizes _ = absurd omega
+same_front (_ ∷ _) [] _ _ sizes _ = absurd omega
+same_front (p ∷ a) (q ∷ b) x y sizes same =
+    let heads : p ≡ q = cc only same in
+    let tails : a ++ x ≡ b ++ y = cc only same in
+    cc only (heads, same_front a b x y (omega only sizes) tails)
+
+-- The frame that a decoder gives is the one that was sent.
+pub is_same_frame : (kind : ℕ) (payload rest : List ℕ) (it : Frame-Fields)
+    → length payload ≤ max_payload
+    → Decodes (encoded kind payload ++ rest) (Frame it)
+    → (it.kind ≡ kind) × (it.payload ≡ payload)
+is_same_frame kind payload rest it small (fits, _, same) =
+    let after : List ℕ = drop it.taken (encoded kind payload ++ rest) in
+    let sizes : length payload ≡ length it.payload =
+      sym (size_is_read kind payload rest small) ∙ ap stated_size same ∙ size_is_read it.kind it.payload after fits in
+    let tails : kind ∷ (payload ++ rest) ≡ it.kind ∷ (it.payload ++ after) = ap (drop 4) same in
+    let kinds : it.kind ≡ kind = cc only tails in
+    let payloads : payload ++ rest ≡ it.payload ++ after = cc only tails in
+    (kinds, sym (same_front payload it.payload rest after sizes payloads))

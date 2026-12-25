@@ -1,0 +1,29 @@
+-- What a frame's bytes are. An integer has its largest byte first.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.frame.types use Decoded, Frame, Incomplete, TooLarge
+from native.List use drop, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub max_payload : ℕ
+max_payload = 16777216
+
+abbrev pub size_bytes : ℕ → List ℕ
+size_bytes n = [ n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256 ]
+
+abbrev pub encoded : (kind : ℕ) → List ℕ → List ℕ
+encoded kind payload = size_bytes (length payload) ++ [ kind ] ++ payload
+
+abbrev pub stated_size : List ℕ → ℕ
+stated_size (a ∷ b ∷ c ∷ d ∷ _) = a * 16777216 + b * 65536 + c * 256 + d
+stated_size _ = 0
+
+-- A frame is one only if its encoding is exactly what the buffer starts with, so nothing past the buffer is read.
+abbrev pub Decodes : List ℕ → Decoded → Type 0
+Decodes buffer (Frame it) =
+    length it.payload ≤ max_payload
+    × (it.taken ≡ 5 + length it.payload)
+    × (buffer ≡ encoded it.kind it.payload ++ drop it.taken buffer)
+Decodes buffer Incomplete = length buffer < 5 + stated_size buffer
+Decodes buffer TooLarge = 5 ≤ length buffer × max_payload < stated_size buffer

@@ -1,0 +1,325 @@
+//! Reads and writes JSON. Text and numbers stay bytes, and a number keeps the text it came with.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Deeper values are refused, since a proof doesn't rule out running out of stack.
+pub const MAX_DEPTH: u32 = 64;
+
+#[derive(Drop)]
+#[total]
+pub enum Json {
+    Null,
+    Bool(bool),
+    /// As written, such as `-1.5e3`.
+    Number(Vec<u8>),
+    /// In UTF-8, without its escapes.
+    Text(Vec<u8>),
+    Array(Vec<Json>),
+    /// In the order of the text. A name may come twice, and `get` takes the first.
+    Object(Vec<Member>),
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Member {
+    pub name: Vec<u8>,
+    pub value: Json,
+}
+
+/// A part that was read, and where the text goes on after it.
+#[derive(Drop)]
+struct Read<T> {
+    it: T,
+    end: usize,
+}
+
+/// Reads a whole text, or gives `None` if it isn't one JSON value.
+pub fn parse(text: &[u8]) -> Option<Json> {
+    let read = value(text, 0, MAX_DEPTH)?;
+    if skip_space(text, read.end) == text.len() { Some(read.it) } else { None }
+}
+
+fn peek(text: &[u8], at: usize) -> Option<u8> {
+    if at < text.len() { Some(text[at]) } else { None }
+}
+
+fn skip_space(text: &[u8], start: usize) -> usize
+    ensures { start ≤ result × (start ≤ length text.now → result ≤ length text.now) }
+{
+    let mut at = start;
+    while at < text.len() {
+        let byte = text[at];
+        if byte != b' ' && byte != b'\n' && byte != b'\r' && byte != b'\t' {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+fn literal(text: &[u8], at: usize, word: &[u8], it: Json) -> Option<Read<Json>> {
+    let mut i = 0;
+    while i < word.len() {
+        if at >= text.len() || text.len() - at <= i || text[at + i] != word[i] {
+            return None;
+        }
+        i += 1;
+    }
+    if at > text.len() { None } else { Some(Read { it, end: at + word.len() }) }
+}
+
+fn value(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>>
+    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+{
+    if depth == 0 {
+        return None;
+    }
+    let at = skip_space(text, start);
+    match peek(text, at)? {
+        b'n' => literal(text, at, b"null", Json::Null),
+        b't' => literal(text, at, b"true", Json::Bool(true)),
+        b'f' => literal(text, at, b"false", Json::Bool(false)),
+        b'"' => {
+            let read = string(text, at)?;
+            Some(Read { it: Json::Text(read.it), end: read.end })
+        }
+        b'[' => array(text, at + 1, depth - 1),
+        b'{' => object(text, at + 1, depth - 1),
+        _ => number(text, at),
+    }
+}
+
+fn array(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>> {
+    let mut items = Vec::new();
+    let mut at = skip_space(text, start);
+    if peek(text, at)? == b']' {
+        return Some(Read { it: Json::Array(items), end: at + 1 });
+    }
+    loop {
+        let read = value(text, at, depth)?;
+        items.push(read.it);
+        at = skip_space(text, read.end);
+        match peek(text, at)? {
+            b',' => at += 1,
+            b']' => return Some(Read { it: Json::Array(items), end: at + 1 }),
+            _ => return None,
+        }
+    }
+}
+
+fn object(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>> {
+    let mut members = Vec::new();
+    let mut at = skip_space(text, start);
+    if peek(text, at)? == b'}' {
+        return Some(Read { it: Json::Object(members), end: at + 1 });
+    }
+    loop {
+        at = skip_space(text, at);
+        let name = string(text, at)?;
+        at = skip_space(text, name.end);
+        if peek(text, at)? != b':' {
+            return None;
+        }
+        let read = value(text, at + 1, depth)?;
+        members.push(Member { name: name.it, value: read.it });
+        at = skip_space(text, read.end);
+        match peek(text, at)? {
+            b',' => at += 1,
+            b'}' => return Some(Read { it: Json::Object(members), end: at + 1 }),
+            _ => return None,
+        }
+    }
+}
+
+/// Skips digits.
+fn digits(text: &[u8], start: usize) -> usize {
+    let mut at = start;
+    while at < text.len() && text[at] >= b'0' && text[at] <= b'9' {
+        at += 1;
+    }
+    at
+}
+
+fn number(text: &[u8], start: usize) -> Option<Read<Json>> {
+    let mut at = start;
+    if peek(text, at)? == b'-' {
+        at += 1;
+    }
+    let whole = digits(text, at);
+    if whole == at || (text[at] == b'0' && whole - at > 1) {
+        return None;
+    }
+    at = whole;
+    if peek(text, at) == Some(b'.') {
+        let end = digits(text, at + 1);
+        if end == at + 1 {
+            return None;
+        }
+        at = end;
+    }
+    if let Some(b'e' | b'E') = peek(text, at) {
+        let mut first = at + 1;
+        if let Some(b'+' | b'-') = peek(text, first) {
+            first += 1;
+        }
+        let end = digits(text, first);
+        if end == first {
+            return None;
+        }
+        at = end;
+    }
+    let mut it = Vec::new();
+    for &byte in &text[start..at] {
+        it.push(byte);
+    }
+    Some(Read { it: Json::Number(it), end: at })
+}
+
+fn hex(byte: u8) -> Option<u32>
+    ensures { (n : _) → result ≡ Some n → n < 16 }
+{
+    match byte {
+        b'0'..=b'9' => Some((byte - b'0') as u32),
+        b'a'..=b'f' => Some((byte - b'a') as u32 + 10),
+        b'A'..=b'F' => Some((byte - b'A') as u32 + 10),
+        _ => None,
+    }
+}
+
+/// Four hexadecimal digits.
+fn unit(text: &[u8], at: usize) -> Option<u32>
+    ensures { (n : _) → result ≡ Some n → n < 65536 × at + 4 ≤ length text.now }
+{
+    if at > text.len() || text.len() - at < 4 {
+        return None;
+    }
+    let a = hex(text[at])?;
+    let b = hex(text[at + 1])?;
+    let c = hex(text[at + 2])?;
+    let d = hex(text[at + 3])?;
+    Some(a * 4096 + b * 256 + c * 16 + d)
+}
+
+fn push_utf8(out: &mut Vec<u8>, c: u32)
+    requires { c < 1114112 }
+{
+    if c < 0x80 {
+        out.push(c as u8);
+    } else if c < 0x800 {
+        out.push((192 + c / 64) as u8);
+        out.push((128 + c % 64) as u8);
+    } else if c < 0x1_0000 {
+        out.push((224 + c / 4096) as u8);
+        out.push((128 + c / 64 % 64) as u8);
+        out.push((128 + c % 64) as u8);
+    } else {
+        out.push((240 + c / 262_144) as u8);
+        out.push((128 + c / 4096 % 64) as u8);
+        out.push((128 + c / 64 % 64) as u8);
+        out.push((128 + c % 64) as u8);
+    }
+}
+
+/// Reads a string with its quotes. Half of a surrogate pair is refused.
+fn string(text: &[u8], start: usize) -> Option<Read<Vec<u8>>> {
+    if peek(text, start)? != b'"' {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut at = start + 1;
+    loop {
+        let byte = peek(text, at)?;
+        at += 1;
+        if byte == b'"' {
+            return Some(Read { it: out, end: at });
+        }
+        if byte < 0x20 {
+            return None;
+        }
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        let escape = peek(text, at)?;
+        at += 1;
+        match escape {
+            b'"' | b'\\' | b'/' => out.push(escape),
+            b'b' => out.push(8),
+            b'f' => out.push(12),
+            b'n' => out.push(10),
+            b'r' => out.push(13),
+            b't' => out.push(9),
+            b'u' => {
+                let high = unit(text, at)?;
+                at += 4;
+                if high < 0xd800 || high > 0xdfff {
+                    push_utf8(&mut out, high);
+                } else {
+                    if high > 0xdbff || peek(text, at)? != b'\\' || peek(text, at + 1)? != b'u' {
+                        return None;
+                    }
+                    let low = unit(text, at + 2)?;
+                    if low < 0xdc00 || low > 0xdfff {
+                        return None;
+                    }
+                    at += 6;
+                    push_utf8(&mut out, 0x1_0000 + (high - 0xd800) * 1024 + (low - 0xdc00));
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A member of an object. It is `None` for any other value.
+pub fn get<'a>(json: &'a Json, name: &[u8]) -> Option<&'a Json> {
+    let Json::Object(members) = json else {
+        return None;
+    };
+    for member in members {
+        if same(&member.name, name) {
+            return Some(&member.value);
+        }
+    }
+    None
+}
+
+pub fn text<'a>(json: &'a Json) -> Option<&'a [u8]> {
+    if let Json::Text(it) = json { Some(it) } else { None }
+}
+
+/// Writes a string with its quotes and escapes.
+pub fn write_text(out: &mut Vec<u8>, text: &[u8]) {
+    out.push(b'"');
+    for &byte in text {
+        if byte == b'"' || byte == b'\\' {
+            out.push(b'\\');
+            out.push(byte);
+        } else if byte < 0x20 {
+            for &it in b"\\u00" {
+                out.push(it);
+            }
+            out.push(b'0' + byte / 16);
+            let low = byte % 16;
+            out.push(if low < 10 { b'0' + low } else { b'a' + (low - 10) });
+        } else {
+            out.push(byte);
+        }
+    }
+    out.push(b'"');
+}

@@ -1,0 +1,60 @@
+//! The frames of the pipe to the edge: a `u32` length, a `u8` kind and a payload, as in `docs/PROTOCOL.md`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub const HEADER: usize = 5;
+/// Proofs don't rule out running out of memory, so nothing larger is ever held.
+pub const MAX_PAYLOAD: usize = 16_777_216;
+
+/// What the front of a buffer holds.
+#[derive(Drop)]
+pub enum Decoded {
+    /// A whole frame, and how many bytes it took.
+    Frame { kind: u8, payload: Vec<u8>, taken: usize },
+    /// More bytes have to come first.
+    Incomplete,
+    /// The length is over the limit, so the stream can't be trusted any more.
+    TooLarge,
+}
+
+/// The caller has checked the payload's size.
+pub fn encode(kind: u8, payload: &[u8]) -> Vec<u8>
+    requires { length payload.now ≤ 16777216 }
+    ensures { result ≡ specs.encoded kind payload.now }
+{
+    let size = payload.len();
+    let mut out = Vec::new();
+    out.push((size / 16_777_216 % 256) as u8);
+    out.push((size / 65_536 % 256) as u8);
+    out.push((size / 256 % 256) as u8);
+    out.push((size % 256) as u8);
+    out.push(kind);
+    for &byte in payload {
+        out.push(byte);
+    }
+    out
+}
+
+pub fn decode(buffer: &[u8]) -> Decoded
+    ensures { specs.Decodes buffer.now result }
+{
+    if buffer.len() < HEADER {
+        return Decoded::Incomplete;
+    }
+    let size = buffer[0] as usize * 16_777_216
+        + buffer[1] as usize * 65_536
+        + buffer[2] as usize * 256
+        + buffer[3] as usize;
+    if size > MAX_PAYLOAD {
+        return Decoded::TooLarge;
+    }
+    if buffer.len() - HEADER < size {
+        return Decoded::Incomplete;
+    }
+    let mut payload = Vec::new();
+    for &byte in &buffer[HEADER..HEADER + size] {
+        payload.push(byte);
+    }
+    Decoded::Frame { kind: buffer[4], payload, taken: HEADER + size }
+}

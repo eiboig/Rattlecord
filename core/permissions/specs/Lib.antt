@@ -1,0 +1,84 @@
+-- Discord's rules for permissions. A set of them is a number below 2 ^ 64, with a bit for each.
+-- https://docs.discord.com/developers/topics/permissions
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌-◌, ◌^◌
+from Rattle.permissions.types use Overwrite, Role
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub all_permissions : ℕ
+all_permissions = 2 ^ 64 - 1
+
+abbrev pub administrator : ℕ
+administrator = 2 ^ 3
+
+abbrev pub view_channel : ℕ
+view_channel = 2 ^ 10
+
+-- Whether a set has a permission, for a permission's own number.
+abbrev pub has : (granted permission : ℕ) → Bool
+has granted permission = not (eqb (bit_and granted permission) 0)
+
+-- Overrides take away first, and then give.
+abbrev pub apply : (granted allow deny : ℕ) → ℕ
+apply granted allow deny = bit_or (bit_and granted (all_permissions - deny)) allow
+
+-- ---- In a server
+
+-- What the roles add to a set.
+abbrev pub with_roles : ℕ → List Role → ℕ
+with_roles granted [] = granted
+with_roles granted (role ∷ rest) = with_roles (bit_or granted role.permissions) rest
+
+abbrev pub unless_admin : ℕ → ℕ
+unless_admin granted = cond (has granted administrator) all_permissions granted
+
+abbrev pub in_server : (is_owner : Bool) (everyone : ℕ) → List Role → ℕ
+in_server is_owner everyone roles =
+    cond is_owner all_permissions (unless_admin (with_roles everyone roles))
+
+-- ---- In a channel
+
+abbrev pub has_role : List Role → ℕ → Bool
+has_role [] _ = false
+has_role (role ∷ rest) id = eqb role.id id || has_role rest id
+
+-- What the overrides that a test picks allow or deny together, added to a set.
+abbrev pub allowed : (Overwrite → Bool) → ℕ → List Overwrite → ℕ
+allowed _ so_far [] = so_far
+allowed picks so_far (it ∷ rest) =
+    allowed picks (cond (picks it) (bit_or so_far it.allow) so_far) rest
+
+abbrev pub denied : (Overwrite → Bool) → ℕ → List Overwrite → ℕ
+denied _ so_far [] = so_far
+denied picks so_far (it ∷ rest) =
+    denied picks (cond (picks it) (bit_or so_far it.deny) so_far) rest
+
+abbrev pub for_everyone : (server : ℕ) → Overwrite → Bool
+for_everyone server it = not it.is_member && eqb it.id server
+
+abbrev pub for_roles : (server : ℕ) → List Role → Overwrite → Bool
+for_roles server roles it = not it.is_member && not (eqb it.id server) && has_role roles it.id
+
+abbrev pub for_member : (member : ℕ) → Overwrite → Bool
+for_member member it = it.is_member && eqb it.id member
+
+abbrev pub apply_picked : (Overwrite → Bool) → ℕ → List Overwrite → ℕ
+apply_picked picks granted overwrites =
+    apply granted (allowed picks 0 overwrites) (denied picks 0 overwrites)
+
+-- Those for everyone come first, then the roles' together, and the member's own have the last word.
+abbrev pub overridden : (base server member : ℕ) → List Role → List Overwrite → ℕ
+overridden base server member roles overwrites =
+    apply_picked (for_member member)
+      (apply_picked (for_roles server roles)
+        (apply_picked (for_everyone server) base overwrites) overwrites) overwrites
+
+abbrev pub unless_hidden : ℕ → ℕ
+unless_hidden granted = cond (has granted view_channel) granted 0
+
+abbrev pub in_channel : (base server member : ℕ) → List Role → List Overwrite → ℕ
+in_channel base server member roles overwrites =
+    cond (has base administrator) all_permissions
+      (unless_hidden (overridden base server member roles overwrites))
