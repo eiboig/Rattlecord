@@ -26,7 +26,7 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 | `examples/ping_bot` | written | none | not yet |
 | Edge | tested against a stand-in for Discord, and never against the real one | not applicable, since it is Rust | never |
 
-"Written" means just that: Rattle's compiler hasn't seen the code.
+"Written" means that it passes the parser of Rattle's bootstrap. Nothing has checked its types yet, or run it.
 
 ## Building
 
