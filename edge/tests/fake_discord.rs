@@ -1,4 +1,5 @@
-//! Runs the real edge against a stand-in for Discord. `RATTLECORD_CORE` names another core to test.
+//! Runs the real edge against a stand-in for Discord. `RATTLECORD_CORE` names another core to test,
+//! which only has to answer: `!stop` is a command of the stub alone.
 
 use std::{env, sync::Arc, time::Duration};
 
@@ -84,6 +85,11 @@ async fn answers_a_ping_and_stops() {
     let body: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["content"], "pong");
 
+    if env::var_os("RATTLECORD_CORE").is_some() {
+        edge.abort();
+        server.abort();
+        return;
+    }
     answered.notify_one();
     timeout(Duration::from_secs(20), edge).await.expect("it didn't stop").unwrap().unwrap();
     server.abort();

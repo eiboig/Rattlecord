@@ -3,6 +3,7 @@
 //! The two differ on purpose in a few places, and each test says how it allows for that.
 
 use std::{
+    collections::HashSet,
     env,
     io::{Read, Write},
     process::{Command, Stdio},
@@ -98,6 +99,9 @@ fn permissions_match_twilights() {
         let is_owner = random.u8(..20) == 0;
         let everyone = a_set(&mut random);
         let roles: Vec<(Id<RoleMarker>, Permissions)> = (0..random.u64(..4)).map(|i| (Id::new(10 + i), a_set(&mut random))).collect();
+        // A channel has at most one override for each role or member. With two for @everyone, Twilight applies
+        // one after the other, and the core applies them together.
+        let mut seen = HashSet::new();
         let overwrites: Vec<PermissionOverwrite> = (0..random.usize(..6))
             .map(|_| {
                 let is_member = random.bool();
@@ -108,6 +112,7 @@ fn permissions_match_twilights() {
                     kind: if is_member { PermissionOverwriteType::Member } else { PermissionOverwriteType::Role },
                 }
             })
+            .filter(|it| seen.insert((it.kind == PermissionOverwriteType::Member, it.id.get())))
             .collect();
 
         let mut question = vec![u64::from(is_owner), everyone.bits(), server, member, roles.len() as u64];

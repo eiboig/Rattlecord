@@ -3,7 +3,7 @@
 A Discord library for x86-64 Linux, whose core logic is written in [Rattle](https://github.com/anthropics/rattle), so that the parts that usually break a bot can come with a proof.
 
 > [!WARNING]
-> This is early work. The theorems about the specifications are checked. **The Rattle code itself has not been compiled or verified yet**, so don't rely on it. See [Status](#status).
+> This is early work. The Rattle code compiles and passes its tests, and the theorems about the specifications are checked. **The Rattle code itself has not been verified yet**, so don't rely on it. See [Status](#status).
 
 ## How it works
 
@@ -18,15 +18,15 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 
 | Part | Code | Specification and its theorems | Code proved to meet it |
 |---|---|---|---|
-| Snowflake IDs | written | checked: IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | not yet |
-| Permissions | written | checked: owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | not yet |
-| Rate limits | written | checked: at most 50 requests start in any one second. The rules for one bucket are stated, with no theorem yet | not yet |
-| Pipe frames | written | checked: decoding an encoded frame gives the same frame | not yet |
-| JSON | written | none yet | not yet |
-| `examples/ping_bot` | written | none | not yet |
+| Snowflake IDs | tested, matches Twilight | checked: IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | not yet |
+| Permissions | tested, matches Twilight | checked: owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | not yet |
+| Rate limits | runs in the ping bot, with no tests of its own | checked: at most 50 requests start in any one second. The rules for one bucket are stated, with no theorem yet | not yet |
+| Pipe frames | runs in the ping bot and the probe | checked: decoding an encoded frame gives the same frame | not yet |
+| JSON | runs in the ping bot, with no tests of its own | none yet | not yet |
+| `examples/ping_bot` | answers `!ping` through the edge, against a stand-in for Discord | none | not yet |
 | Edge | tested against a stand-in for Discord, and never against the real one | not applicable, since it is Rust | never |
 
-"Written" means that it passes the parser of Rattle's bootstrap. Nothing has checked its types yet, or run it.
+These tests ran on executables from the bootstrap's first compiler, linked with `--unproved`. `bazel build` has not run yet.
 
 ## Building
 
@@ -43,7 +43,8 @@ bazel build //...             # verifies the Rattle code
 The edge needs only Rust.
 
 ```sh
-cd edge && cargo test
+cd edge && cargo test                              # with a small core in Rust
+RATTLECORD_CORE=/path/to/ping_bot cargo test       # with the Rattle one
 DISCORD_TOKEN=... cargo run --release --bin rattlecord-edge -- ../bazel-bin/examples/ping_bot/ping_bot
 ```
 
