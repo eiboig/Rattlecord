@@ -3,7 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.json.crate.needs use array-loop-byte-preserved-goal, object-loop-byte-preserved-goal, string-loop-byte-preserved-goal
-from Rattle.json.specs use items, member, piece, prepend, prepend_all, string, value
+from Rattle.json.specs.Reading use items, member, piece, prepend, prepend_all, string, value
 from Rattle.json.specs.Lemmas.Facts use gives_is, items_turn, member_by_shrinks, moves_is, string_turn, value_shrinks
 from RattleGenerated.Prelude use Some, eqb, false, refl, ℕ, ◌≡◌, ◌≢◌
 from native.List use get_elem?-eq-none

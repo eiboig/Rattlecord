@@ -24,7 +24,7 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 | Permissions | computes exactly what the specification says | owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | matches Twilight |
 | Rate limits | each step does what the specification says | at most 50 requests start in any one second. There is no theorem yet for a whole window of one bucket | only in the ping bot |
 | Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
-| JSON | never panics, and never reads past the text. **Not** that it reads the right value, that it stops at 64 levels, or that it always ends | none yet | matches `serde_json` |
+| JSON | `parse` computes exactly what the specification says, and never panics. **Not** that it always ends, nor anything about what `write_text` writes | `parse` takes exactly the texts of [the grammar](core/json/specs/Grammar.antt) with at most 64 levels, and gives the value that they spell. A number's and a string's own characters are defined by the reader's rules, not by separate ones | matches `serde_json` |
 | `examples/ping_bot` | no overflow and no index out of bounds, on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
 | Edge | nothing, since it is Rust | | against a stand-in for Discord |
 
@@ -60,4 +60,4 @@ cd oracle && RATTLECORD_PROBE=$PWD/../bazel-bin/oracle/probe/probe cargo test
 
 - The edge, Discord itself, and Rattle's own [trusted base and known holes](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md). Rattle is an unmaintained research preview, which its authors say not to use in production.
 - Running out of memory or stack. Frames are limited to 16 MiB and JSON to 64 levels for that reason.
-- Whether a specification says the right thing. They are short, so please read them: `core/*/specs/Lib.antt`.
+- Whether a specification says the right thing. They are short, so please read them: `core/*/specs/Lib.antt`, and for JSON `core/json/specs/Grammar.antt`.

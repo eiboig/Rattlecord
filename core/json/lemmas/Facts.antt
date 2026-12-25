@@ -1,7 +1,7 @@
 -- The readers always leave less text than they get, so their fuel never runs out.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.json.specs use
+from Rattle.json.specs.Reading use
     Gives, Moves,
     after_colon, after_digits, after_item, after_mark, after_some_digits, after_space, after_word, and_then, array_by,
     character, closed_or, escape, exponent, fraction, front_digits, is_digit, is_space, items, items_within, low_half,
@@ -55,7 +55,7 @@ pub same_next : {A B : Type 0} (it : Option A) (f g : A → Option B)
 same_next None _ _ _ = refl
 same_next (Some a) _ _ h = h a refl
 
-below_some : {A : Type 0} (n : ℕ) (it : Option (A × List ℕ)) (a : A × List ℕ) → Below n it → it ≡ Some a → length a.1 < n
+pub below_some : {A : Type 0} (n : ℕ) (it : Option (A × List ℕ)) (a : A × List ℕ) → Below n it → it ≡ Some a → length a.1 < n
 below_some n None a _ is = cc only is
 below_some n (Some b) a below is = let same : length b.1 ≡ length a.1 = cc only is in omega only (same, below)
 

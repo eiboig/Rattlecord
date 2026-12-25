@@ -1,0 +1,258 @@
+-- What the reader computes, as functions on lists of bytes. Each gives what it read and the text after it.
+-- `Grammar` says what JSON is, and `lemmas/Exact.antt` proves that the two agree.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list-back, Member, Member-list-back, Null, Number, Object, Text, make
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then None _ = None
+and_then (Some it) next = next it
+
+-- ---- How the code's results stand for these
+
+abbrev pub Splits : List ℕ → Option (ℕ × RefValue (List ℕ)) → Type 0
+Splits text None = text ≡ []
+Splits text (Some it) = text ≡ it.0 ∷ it.1.now
+
+abbrev pub Gives : {A : Type 0} → Option (A × List ℕ) → Option (A × RefValue (List ℕ)) → Type 0
+Gives None None = Unit {0}
+Gives None (Some _) = ⊥
+Gives (Some _) None = ⊥
+Gives (Some spec) (Some it) = (it.0 ≡ spec.0) × (it.1.now ≡ spec.1)
+
+abbrev pub Leaves : Option (List ℕ) → Option (RefValue (List ℕ)) → Type 0
+Leaves None None = Unit {0}
+Leaves None (Some _) = ⊥
+Leaves (Some _) None = ⊥
+Leaves (Some spec) (Some it) = it.now ≡ spec
+
+-- The first part moves to the end of a buffer.
+abbrev pub Moves : Option (List ℕ × List ℕ) → (old new : List ℕ) → Option (RefValue (List ℕ)) → Type 0
+Moves None _ _ None = Unit {0}
+Moves None _ _ (Some _) = ⊥
+Moves (Some _) _ _ None = ⊥
+Moves (Some spec) old new (Some it) = (new ≡ old ++ spec.0) × (it.now ≡ spec.1)
+
+-- ---- Small parts
+
+abbrev pub is_space : ℕ → Bool
+is_space byte = eqb byte 32 || eqb byte 10 || eqb byte 13 || eqb byte 9
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub only_spaces : List ℕ → Bool
+only_spaces [] = true
+only_spaces (byte ∷ rest) = is_space byte && only_spaces rest
+
+abbrev pub after_space : List ℕ → List ℕ
+after_space [] = []
+after_space (byte ∷ rest) = cond (is_space byte) (after_space rest) (byte ∷ rest)
+
+abbrev pub after_word : (word : List ℕ) → List ℕ → Option (List ℕ)
+after_word [] text = Some text
+after_word (_ ∷ _) [] = None
+after_word (expected ∷ word) (byte ∷ rest) = cond (eqb byte expected) (after_word word rest) None
+
+-- ---- Numbers, which keep their text
+
+abbrev pub front_digits : List ℕ → List ℕ
+front_digits [] = []
+front_digits (byte ∷ rest) = cond (is_digit byte) (byte ∷ front_digits rest) []
+
+abbrev pub after_digits : List ℕ → List ℕ
+after_digits [] = []
+after_digits (byte ∷ rest) = cond (is_digit byte) (after_digits rest) (byte ∷ rest)
+
+abbrev pub starts_with_digit : List ℕ → Bool
+starts_with_digit [] = false
+starts_with_digit (byte ∷ _) = is_digit byte
+
+abbrev pub after_some_digits : List ℕ → Option (List ℕ)
+after_some_digits text = cond (starts_with_digit text) (Some (after_digits text)) None
+
+abbrev pub after_mark : (mark : List ℕ) → List ℕ → Option (List ℕ × List ℕ)
+after_mark mark text =
+    cond (starts_with_digit text) (Some (mark ++ front_digits text, after_digits text)) None
+
+abbrev pub fraction : List ℕ → Option (List ℕ × List ℕ)
+fraction [] = Some ([], [])
+fraction (byte ∷ rest) = cond (eqb byte 46) (after_mark [ byte ] rest) (Some ([], byte ∷ rest))
+
+abbrev pub signed : (letter : ℕ) → List ℕ → Option (List ℕ × List ℕ)
+signed letter [] = None
+signed letter (byte ∷ rest) =
+    cond (eqb byte 43 || eqb byte 45) (after_mark [ letter, byte ] rest) (after_mark [ letter ] (byte ∷ rest))
+
+abbrev pub exponent : List ℕ → Option (List ℕ × List ℕ)
+exponent [] = Some ([], [])
+exponent (byte ∷ rest) = cond (eqb byte 101 || eqb byte 69) (signed byte rest) (Some ([], byte ∷ rest))
+
+-- No other digit follows a leading zero.
+abbrev pub whole : List ℕ → Option (List ℕ × List ℕ)
+whole [] = None
+whole (byte ∷ rest) =
+    cond (eqb byte 48) (cond (starts_with_digit rest) None (Some ([ byte ], rest))) (after_mark [] (byte ∷ rest))
+
+abbrev pub unsigned : (sign : List ℕ) → List ℕ → Option (List ℕ × List ℕ)
+unsigned sign text =
+    and_then (whole text) λ a. and_then (fraction a.1) λ b. and_then (exponent b.1) λ c.
+      Some (((sign ++ a.0) ++ b.0) ++ c.0, c.1)
+
+abbrev pub number : List ℕ → Option (List ℕ × List ℕ)
+number [] = None
+number (byte ∷ rest) = cond (eqb byte 45) (unsigned [ byte ] rest) (unsigned [] (byte ∷ rest))
+
+-- ---- Strings, in UTF-8
+
+abbrev pub hex : ℕ → Option ℕ
+hex byte =
+    cond (leb 48 byte && leb byte 57) (Some (byte - 48))
+      (cond (leb 97 byte && leb byte 102) (Some (byte - 97 + 10))
+        (cond (leb 65 byte && leb byte 70) (Some (byte - 65 + 10)) None))
+
+abbrev pub unit : List ℕ → Option (ℕ × List ℕ)
+unit (p ∷ q ∷ r ∷ s ∷ rest) =
+    and_then (hex p) λ a. and_then (hex q) λ b. and_then (hex r) λ c. and_then (hex s) λ d.
+      Some (a * 4096 + b * 256 + c * 16 + d, rest)
+unit _ = None
+
+abbrev pub low_half : (high : ℕ) → List ℕ → Option (ℕ × List ℕ)
+low_half high text =
+    and_then (after_word [ 92, 117 ] text) λ after. and_then (unit after) λ low.
+      cond (ltb low.0 56320 || ltb 57343 low.0) None
+        (Some (65536 + (high - 55296) * 1024 + (low.0 - 56320), low.1))
+
+abbrev pub character : List ℕ → Option (ℕ × List ℕ)
+character text =
+    and_then (unit text) λ high.
+      cond (ltb high.0 55296 || ltb 57343 high.0) (Some high)
+        (cond (ltb 56319 high.0) None (low_half high.0 high.1))
+
+abbrev pub utf8 : ℕ → List ℕ
+utf8 c =
+    cond (ltb c 128) [ c ]
+      (cond (ltb c 2048) [ 192 + c / 64, 128 + c % 64 ]
+        (cond (ltb c 65536) [ 224 + c / 4096, 128 + c / 64 % 64, 128 + c % 64 ]
+          [ 240 + c / 262144, 128 + c / 4096 % 64, 128 + c / 64 % 64, 128 + c % 64 ]))
+
+abbrev pub unescape : ℕ → Option ℕ
+unescape byte =
+    cond (eqb byte 34 || eqb byte 92 || eqb byte 47) (Some byte)
+      (cond (eqb byte 98) (Some 8)
+        (cond (eqb byte 102) (Some 12)
+          (cond (eqb byte 110) (Some 10)
+            (cond (eqb byte 114) (Some 13)
+              (cond (eqb byte 116) (Some 9) None)))))
+
+abbrev pub escape : List ℕ → Option (List ℕ × List ℕ)
+escape [] = None
+escape (byte ∷ rest) =
+    cond (eqb byte 117) (and_then (character rest) λ it. Some (utf8 it.0, it.1))
+      (and_then (unescape byte) λ it. Some ([ it ], rest))
+
+-- One character or escape.
+abbrev pub piece : List ℕ → Option (List ℕ × List ℕ)
+piece [] = None
+piece (byte ∷ rest) = cond (ltb byte 32) None (cond (eqb byte 92) (escape rest) (Some ([ byte ], rest)))
+
+abbrev pub prepend : (front : List ℕ) → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+prepend front it = and_then it λ it. Some (front ++ it.0, it.1)
+
+abbrev pub string_within : (fuel : ℕ) → List ℕ → Option (List ℕ × List ℕ)
+string_within zero _ = None
+string_within (suc _) [] = None
+string_within (suc fuel) (byte ∷ rest) =
+    cond (eqb byte 34) (Some ([], rest))
+      (and_then (piece (byte ∷ rest)) λ it. prepend it.0 (string_within fuel it.1))
+
+-- What follows a first quote, up to the last one. Each piece takes a byte, so the fuel is enough.
+abbrev pub string : List ℕ → Option (List ℕ × List ℕ)
+string text = string_within (length text) text
+
+-- ---- Values
+
+
+abbrev pub prepend_all : {A : Type 0} → (front : List A) → Option (List A × List ℕ) → Option (List A × List ℕ)
+prepend_all front it = and_then it λ it. Some (front ++ it.0, it.1)
+
+-- What comes after an item: the closing byte, or a comma and more.
+abbrev pub after_item : {A : Type 0} (close : ℕ) (more : List ℕ → Option (List A × List ℕ)) (it : A) → List ℕ → Option (List A × List ℕ)
+after_item _ _ _ [] = None
+after_item close more it (byte ∷ rest) =
+    cond (eqb byte close) (Some ([ it ], rest)) (cond (eqb byte 44) (prepend_all [ it ] (more rest)) None)
+
+abbrev pub items_within : {A : Type 0} (read : List ℕ → Option (A × List ℕ)) (close fuel : ℕ) → List ℕ → Option (List A × List ℕ)
+items_within _ _ zero _ = None
+items_within read close (suc fuel) text =
+    and_then (read text) λ it. after_item close (items_within read close fuel) it.0 (after_space it.1)
+
+abbrev pub items : {A : Type 0} (read : List ℕ → Option (A × List ℕ)) (close : ℕ) → List ℕ → Option (List A × List ℕ)
+items read close text = items_within read close (length text) text
+
+abbrev pub closed_or : {A : Type 0} (close : ℕ) (otherwise : Option (List A × List ℕ)) → List ℕ → Option (List A × List ℕ)
+closed_or _ _ [] = None
+closed_or close otherwise (byte ∷ rest) = cond (eqb byte close) (Some ([], rest)) otherwise
+
+-- Items up to a closing byte, or none.
+abbrev pub sequence : {A : Type 0} (read : List ℕ → Option (A × List ℕ)) (close : ℕ) → List ℕ → Option (List A × List ℕ)
+sequence read close text = closed_or close (items read close text) (after_space text)
+
+abbrev pub after_colon : (read : List ℕ → Option (Json × List ℕ)) (name : List ℕ) → List ℕ → Option (Member × List ℕ)
+after_colon _ _ [] = None
+after_colon read name (byte ∷ rest) =
+    cond (eqb byte 58) (and_then (read rest) λ it. Some (make name it.0, it.1)) None
+
+abbrev pub member_from : (read : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Member × List ℕ)
+member_from _ [] = None
+member_from read (byte ∷ rest) =
+    cond (eqb byte 34) (and_then (string rest) λ name. after_colon read name.0 (after_space name.1)) None
+
+abbrev pub member_by : (read : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Member × List ℕ)
+member_by read text = member_from read (after_space text)
+
+abbrev pub array_by : (read : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Json × List ℕ)
+array_by read text = and_then (sequence read 93 text) λ it. Some (Array (Json-list-back it.0), it.1)
+
+abbrev pub object_by : (read : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Json × List ℕ)
+object_by read text = and_then (sequence (member_by read) 125 text) λ it. Some (Object (Member-list-back it.0), it.1)
+
+-- `read` reads what is inside an array or an object.
+abbrev pub value_from : (read : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Json × List ℕ)
+value_from _ [] = None
+value_from read (byte ∷ rest) =
+    cond (eqb byte 34) (and_then (string rest) λ it. Some (Text it.0, it.1))
+      (cond (eqb byte 91) (array_by read rest)
+        (cond (eqb byte 123) (object_by read rest)
+          (cond (eqb byte 110) (and_then (after_word [ 117, 108, 108 ] rest) λ it. Some (Null, it))
+            (cond (eqb byte 116) (and_then (after_word [ 114, 117, 101 ] rest) λ it. Some (Boolean true, it))
+              (cond (eqb byte 102) (and_then (after_word [ 97, 108, 115, 101 ] rest) λ it. Some (Boolean false, it))
+                (and_then (number (byte ∷ rest)) λ it. Some (Number it.0, it.1)))))))
+
+abbrev pub value : (depth : ℕ) → List ℕ → Option (Json × List ℕ)
+value zero _ = None
+value (suc depth) text = value_from (value depth) (after_space text)
+
+abbrev pub array : (depth : ℕ) → List ℕ → Option (Json × List ℕ)
+array depth = array_by (value depth)
+
+abbrev pub object : (depth : ℕ) → List ℕ → Option (Json × List ℕ)
+object depth = object_by (value depth)
+
+abbrev pub member : (depth : ℕ) → List ℕ → Option (Member × List ℕ)
+member depth = member_by (value depth)
+
+abbrev pub only_space : (it : Json) → List ℕ → Option Json
+only_space it [] = Some it
+only_space _ (_ ∷ _) = None
+
+-- One value with nothing but space around it, at most 64 deep.
+abbrev pub parse : List ℕ → Option Json
+parse text = and_then (value 64 text) λ it. only_space it.0 (after_space it.1)

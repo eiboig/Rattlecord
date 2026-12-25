@@ -56,6 +56,6 @@ for lemmas in "$here"/../core/*/lemmas; do
   cp -r "$lemmas/../specs" "$work/$crate/src"
   cp -r "$lemmas" "$work/$crate/src/Lemmas"
   echo "$crate"
-  (cd "$work/$crate" && "$antt" check ${NO_CACHE:+--no-cache} src 2>&1) | grep -E '^src/.*(admitted|error|Refused|Mismatch|Scope)|not in scope' || { echo "error: $crate failed" >&2; exit 1; }
+  (cd "$work/$crate" && "$antt" check ${NO_CACHE:+--no-cache} src 2>&1) | grep -E '^src/|^  ' || { echo "error: $crate failed" >&2; exit 1; }
   (cd "$work/$crate" && "$antt" check src > /dev/null 2>&1)
 done

@@ -1,1 +1,76 @@
--- JSON as RFC 8259 has it.
+-- What JSON is, in the terms of RFC 8259: which texts spell a value. This says nothing of how to read one.
+-- A number's and a string's own characters are small enough that `number` and `string` serve as their rules.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.json.specs.Reading use number, only_spaces, string
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list, Json-list-cons, Json-list-nil, Member, Member-list, Member-list-cons, Member-list-nil, Null, Number, Object, Text, make
+from RattleGenerated.Prelude use Some
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Space, tabs and new lines.
+abbrev pub Space : List ℕ → Type 0
+Space text = only_spaces text ≡ true
+
+-- A text with space before it.
+abbrev pub Led : (List ℕ → Type 0) → List ℕ → Type 0
+Led P text = (space it : List ℕ) × (text ≡ space ++ it) × Space space × P it
+
+-- And after it.
+abbrev pub Padded : (List ℕ → Type 0) → List ℕ → Type 0
+Padded P text = (it space : List ℕ) × (text ≡ it ++ space) × Led P it × Space space
+
+abbrev pub IsNumber : List ℕ → List ℕ → Type 0
+IsNumber it text = (text ≡ it) × (number it ≡ Some (it, []))
+
+abbrev pub IsString : (it : List ℕ) → List ℕ → Type 0
+IsString it text = (rest : List ℕ) × (text ≡ 34 ∷ rest) × (string rest ≡ Some (it, []))
+
+abbrev mutual
+  -- The texts of a value, with no space around it.
+  pub Spells : Json → List ℕ → Type 0
+  Spells Null text = text ≡ [ 110, 117, 108, 108 ]
+  Spells (Boolean true) text = text ≡ [ 116, 114, 117, 101 ]
+  Spells (Boolean false) text = text ≡ [ 102, 97, 108, 115, 101 ]
+  Spells (Number it) text = IsNumber it text
+  Spells (Text it) text = IsString it text
+  Spells (Array items) text = (inside : List ℕ) × (text ≡ 91 ∷ (inside ++ [ 93 ])) × SpellsItems items inside
+  Spells (Object members) text = (inside : List ℕ) × (text ≡ 123 ∷ (inside ++ [ 125 ])) × SpellsMembers members inside
+
+  -- Commas stand between items, and none after the last.
+  pub SpellsItems : Json-list → List ℕ → Type 0
+  SpellsItems Json-list-nil text = Space text
+  SpellsItems (Json-list-cons it Json-list-nil) text = Padded (Spells it) text
+  SpellsItems (Json-list-cons it (Json-list-cons next rest)) text =
+      (front back : List ℕ) × (text ≡ front ++ 44 ∷ back) × Padded (Spells it) front × SpellsItems (Json-list-cons next rest) back
+
+  pub SpellsMembers : Member-list → List ℕ → Type 0
+  SpellsMembers Member-list-nil text = Space text
+  SpellsMembers (Member-list-cons it Member-list-nil) text = Padded (SpellsMember it) text
+  SpellsMembers (Member-list-cons it (Member-list-cons next rest)) text =
+      (front back : List ℕ) × (text ≡ front ++ 44 ∷ back) × Padded (SpellsMember it) front × SpellsMembers (Member-list-cons next rest) back
+
+  pub SpellsMember : Member → List ℕ → Type 0
+  SpellsMember (make name value) text =
+      (front space back : List ℕ) × (text ≡ front ++ (space ++ 58 ∷ back)) × IsString name front × Space space × Led (Spells value) back
+
+-- Whether a value has at most this many levels. A number has one, and so has an empty array.
+abbrev mutual
+  pub Fits : (levels : ℕ) → Json → Type 0
+  Fits zero _ = ⊥
+  Fits (suc levels) (Array items) = ItemsFit levels items
+  Fits (suc levels) (Object members) = MembersFit levels members
+  Fits (suc _) _ = Unit {0}
+
+  pub ItemsFit : (levels : ℕ) → Json-list → Type 0
+  ItemsFit _ Json-list-nil = Unit {0}
+  ItemsFit levels (Json-list-cons it rest) = Fits levels it × ItemsFit levels rest
+
+  pub MembersFit : (levels : ℕ) → Member-list → Type 0
+  MembersFit _ Member-list-nil = Unit {0}
+  MembersFit levels (Member-list-cons (make _ value) rest) = Fits levels value × MembersFit levels rest
+
+-- A whole text of one value.
+abbrev pub IsJson : Json → List ℕ → Type 0
+IsJson it text = Padded (Spells it) text

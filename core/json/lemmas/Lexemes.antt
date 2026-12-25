@@ -1,0 +1,473 @@
+-- Numbers and strings take the same characters whatever follows them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs.Lemmas.Facts use Below, below_some, number_shrinks, piece_shrinks, string_step
+from Rattle.json.specs.Reading use
+    after_digits, after_mark, after_space, after_word, and_then, character, escape, exponent, fraction, front_digits,
+    hex, is_digit, is_space, low_half, number, only_spaces, piece, prepend, signed, starts_with_digit, string,
+    string_within, unescape, unit, unsigned, utf8, whole
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Options
+
+bind_some : {A B : Type 0} (it : Option A) (next : A → Option B) (b : B)
+    → and_then it next ≡ Some b → (a : A) × (it ≡ Some a) × (next a ≡ Some b)
+bind_some None _ _ is = cc only is
+bind_some (Some a) _ _ is = (a, refl, is)
+
+pub bind : {A B : Type 0} {it : Option A} {next : A → Option B} {b : B}
+    → and_then it next ≡ Some b → (a : A) × (it ≡ Some a) × (next a ≡ Some b)
+bind {it} {next} {b} is = bind_some it next b is
+
+pub into : {A B : Type 0} {it : Option A} {a : A} (next : A → Option B) → it ≡ Some a → and_then it next ≡ next a
+into next is = ap (λ it. and_then it next) is
+
+abbrev pub got : {A : Type 0} → A → List ℕ → Option (A × List ℕ)
+got it rest = Some (it, rest)
+
+-- A pair's two halves, from an equation of what was read.
+pub first_is : {A : Type 0} {a b : A} {x y : List ℕ} → got a x ≡ got b y → a ≡ b
+first_is is = cc only is
+
+pub second_is : {A : Type 0} {a b : A} {x y : List ℕ} → got a x ≡ got b y → x ≡ y
+second_is is = cc only is
+
+pub both : {A : Type 0} {a b : A} {x y : List ℕ} → a ≡ b → x ≡ y → got a x ≡ got b y
+both {b} {x} p q = ap (λ a. Some (a, x)) p ∙ ap (λ x. Some (b, x)) q
+
+abbrev native_tail : List ℕ → List ℕ
+native_tail [] = []
+native_tail (_ ∷ rest) = rest
+
+-- ---- Space
+
+pub space_goes : (space rest : List ℕ) → only_spaces space ≡ true → after_space (space ++ rest) ≡ after_space rest
+space_goes [] _ _ = refl
+space_goes (byte ∷ space) rest all = grind (space_goes space rest)
+
+pub space_front : (text : List ℕ) → (space : List ℕ) × (text ≡ space ++ after_space text) × (only_spaces space ≡ true)
+space_front [] = ([], refl, refl)
+space_front (byte ∷ rest) = go (is_space byte) refl (space_front rest)
+  where
+    go : (c : Bool) → is_space byte ≡ c
+        → ((space : List ℕ) × (rest ≡ space ++ after_space rest) × (only_spaces space ≡ true))
+        → (space : List ℕ) × (byte ∷ rest ≡ space ++ cond c (after_space rest) (byte ∷ rest)) × (only_spaces space ≡ true)
+    go false _ _ = ([], refl, refl)
+    go true is (space, same, all) = (byte ∷ space, ap (byte ∷◌) same, ap (◌&& only_spaces space) is ∙ all)
+
+-- ---- Tests
+
+pub decide : (c : Bool) → (c ≡ true) ⊎ (c ≡ false)
+decide true = inl refl
+decide false = inr refl
+
+pub when : {A : Type 0} {c : Bool} (a b : A) → c ≡ true → cond c a b ≡ a
+when a b is = ap (λ c. cond c a b) is
+
+pub unless : {A : Type 0} {c : Bool} (a b : A) → c ≡ false → cond c a b ≡ b
+unless a b is = ap (λ c. cond c a b) is
+
+-- ---- Strings
+
+-- What a reader takes stands for the same whatever follows it.
+abbrev pub Taken : {A : Type 0} → (List ℕ → Option (A × List ℕ)) → List ℕ → A → List ℕ → Type 0
+Taken read text it rest = (front : List ℕ) × (text ≡ front ++ rest) × ((other : List ℕ) → read (front ++ other) ≡ Some (it, other))
+
+pub word_front : (word text rest : List ℕ) → after_word word text ≡ Some rest → text ≡ word ++ rest
+word_front [] _ _ is = cc only is
+word_front (_ ∷ _) [] _ is = cc only is
+word_front (expected ∷ word) (byte ∷ text) rest is = grind (word_front word text rest)
+
+pub word_reads : (word rest : List ℕ) → after_word word (word ++ rest) ≡ Some rest
+word_reads [] _ = refl
+word_reads (byte ∷ word) rest = grind (word_reads word rest)
+
+code : (a b c d : Option ℕ) → Option ℕ
+code a b c d = and_then a λ a. and_then b λ b. and_then c λ c. and_then d λ d. Some (a * 4096 + b * 256 + c * 16 + d)
+
+unit_code : (a b c d : Option ℕ) (rest : List ℕ)
+    → (and_then a λ a. and_then b λ b. and_then c λ c. and_then d λ d. got (a * 4096 + b * 256 + c * 16 + d) rest)
+      ≡ and_then (code a b c d) λ n. got n rest
+unfolding code
+unit_code None _ _ _ _ = refl
+unit_code (Some _) None _ _ _ = refl
+unit_code (Some _) (Some _) None _ _ = refl
+unit_code (Some _) (Some _) (Some _) None _ = refl
+unit_code (Some _) (Some _) (Some _) (Some _) _ = refl
+
+pub unit_front : (text : List ℕ) (it : ℕ) (rest : List ℕ) → unit text ≡ Some (it, rest) → Taken unit text it rest
+unit_front [] _ _ is = cc only is
+unit_front (_ ∷ []) _ _ is = cc only is
+unit_front (_ ∷ _ ∷ []) _ _ is = cc only is
+unit_front (_ ∷ _ ∷ _ ∷ []) _ _ is = cc only is
+unit_front (p ∷ q ∷ r ∷ s ∷ after) it rest is =
+    let (n, known, same) = bind (sym (unit_code (hex p) (hex q) (hex r) (hex s) after) ∙ is) in
+    ([ p, q, r, s ], ap (λ after. p ∷ q ∷ r ∷ s ∷ after) (second_is same), λ other.
+      unit_code (hex p) (hex q) (hex r) (hex s) other ∙ into (λ n. Some (n, other)) known ∙ both (first_is same) refl)
+
+low_front : (high : ℕ) (text : List ℕ) (it : ℕ) (rest : List ℕ) → low_half high text ≡ Some (it, rest) → Taken (low_half high) text it rest
+low_front high text it rest is =
+    let (after, word, more) = bind is in
+    let (low, read, same) = bind more in
+    let (front, joined, reads) = unit_front after low.0 low.1 read in
+    let bad : Bool = ltb low.0 56320 || ltb 57343 low.0 in
+    let n : ℕ = 65536 + (high - 55296) * 1024 + (low.0 - 56320) in
+    elim (decide bad) [
+      inl wrong ↦ absurd (cc only (sym (when None (Some (n, low.1)) wrong) ∙ same))
+    | inr fine ↦
+        let result : Some (n, low.1) ≡ Some (it, rest) = sym (unless None (Some (n, low.1)) fine) ∙ same in
+        (92 ∷ 117 ∷ front,
+          word_front [ 92, 117 ] text after word ∙ ap (λ after. 92 ∷ 117 ∷ after) (joined ∙ ap (front ++◌) (second_is result)),
+          λ other.
+            into (λ low. cond (ltb low.0 56320 || ltb 57343 low.0) None (Some (65536 + (high - 55296) * 1024 + (low.0 - 56320), low.1))) (reads other)
+            ∙ unless None (Some (n, other)) fine ∙ both (first_is result) refl)
+    ]
+
+character_front : (text : List ℕ) (it : ℕ) (rest : List ℕ) → character text ≡ Some (it, rest) → Taken character text it rest
+character_front text it rest is =
+    let (high, read, more) = bind is in
+    let (front, joined, reads) = unit_front text high.0 high.1 read in
+    let alone : Bool = ltb high.0 55296 || ltb 57343 high.0 in
+    let second : Bool = ltb 56319 high.0 in
+    let after = λ (it : ℕ × List ℕ). cond (ltb it.0 55296 || ltb 57343 it.0) (Some it) (cond (ltb 56319 it.0) None (low_half it.0 it.1)) in
+    elim (decide alone) [
+      inl one ↦
+        let result : Some high ≡ Some (it, rest) = sym (when (Some high) (cond second None (low_half high.0 high.1)) one) ∙ more in
+        (front, joined ∙ ap (front ++◌) (second_is result), λ other.
+          into after (reads other) ∙ when (Some (high.0, other)) (cond second None (low_half high.0 other)) one ∙ both (first_is result) refl)
+    | inr two ↦
+        let next : cond second None (low_half high.0 high.1) ≡ Some (it, rest) =
+          sym (unless (Some high) (cond second None (low_half high.0 high.1)) two) ∙ more in
+        elim (decide second) [
+          inl wrong ↦ absurd (cc only (sym (when None (low_half high.0 high.1) wrong) ∙ next))
+        | inr fine ↦
+            let (back, joined2, reads2) = low_front high.0 high.1 it rest (sym (unless None (low_half high.0 high.1) fine) ∙ next) in
+            (front ++ back, joined ∙ ap (front ++◌) joined2 ∙ sym (append_assoc front back rest), λ other.
+              ap character (append_assoc front back other)
+              ∙ into after (reads (back ++ other))
+              ∙ unless (Some (high.0, back ++ other)) (cond second None (low_half high.0 (back ++ other))) two
+              ∙ unless None (low_half high.0 (back ++ other)) fine
+              ∙ reads2 other)
+        ]
+    ]
+
+escape_front : (text it rest : List ℕ) → escape text ≡ Some (it, rest) → Taken escape text it rest
+escape_front [] _ _ is = cc only is
+escape_front (byte ∷ text) it rest is =
+    let long = λ (text : List ℕ). and_then (character text) λ it. Some (utf8 it.0, it.1) in
+    let short = λ (text : List ℕ). and_then (unescape byte) λ it. Some ([ it ], text) in
+    elim (decide (eqb byte 117)) [
+      inl is_so ↦
+        let (c, read, same) = bind (sym (when (long text) (short text) is_so) ∙ is) in
+        let (front, joined, reads) = character_front text c.0 c.1 read in
+        (byte ∷ front, ap (byte ∷◌) (joined ∙ ap (front ++◌) (second_is same)), λ other.
+          when (long (front ++ other)) (short (front ++ other)) is_so
+          ∙ into (λ it. Some (utf8 it.0, it.1)) (reads other) ∙ both (first_is same) refl)
+    | inr is_not ↦
+        let (c, known, same) = bind (sym (unless (long text) (short text) is_not) ∙ is) in
+        ([ byte ], ap (byte ∷◌) (second_is same), λ other.
+          unless (long other) (short other) is_not ∙ into (λ it. Some ([ it ], other)) known ∙ both (first_is same) refl)
+    ]
+
+-- A piece starts with a byte that isn't a quote, if the text does.
+piece_front : (byte : ℕ) (text it rest : List ℕ) → piece (byte ∷ text) ≡ Some (it, rest)
+    → (front : List ℕ) × (text ≡ front ++ rest) × ((other : List ℕ) → piece (byte ∷ (front ++ other)) ≡ Some (it, other))
+piece_front byte text it rest is =
+    let inner = λ (text : List ℕ). cond (eqb byte 92) (escape text) (Some ([ byte ], text)) in
+    elim (decide (ltb byte 32)) [
+      inl wrong ↦ absurd (cc only (sym (when None (inner text) wrong) ∙ is))
+    | inr fine ↦
+        let next : inner text ≡ Some (it, rest) = sym (unless None (inner text) fine) ∙ is in
+        elim (decide (eqb byte 92)) [
+          inl is_so ↦
+            let (front, joined, reads) = escape_front text it rest (sym (when (escape text) (Some ([ byte ], text)) is_so) ∙ next) in
+            (front, joined, λ other. unless None (inner (front ++ other)) fine ∙ when (escape (front ++ other)) (Some ([ byte ], front ++ other)) is_so ∙ reads other)
+        | inr is_not ↦
+            let same : Some ([ byte ], text) ≡ Some (it, rest) = sym (unless (escape text) (Some ([ byte ], text)) is_not) ∙ next in
+            ([], second_is same, λ other. unless None (inner other) fine ∙ unless (escape other) (Some ([ byte ], other)) is_not ∙ both (first_is same) refl)
+        ]
+    ]
+
+string_front_within : (fuel : ℕ) (text it rest : List ℕ) → length text ≤ fuel → string text ≡ Some (it, rest) → Taken string text it rest
+string_front_within _ [] _ _ _ is = cc only is
+string_front_within zero (_ ∷ _) _ _ h _ = absurd (omega only h)
+string_front_within (suc fuel) (byte ∷ text) it rest h is =
+    let turn = λ (text : List ℕ). and_then (piece (byte ∷ text)) λ it. prepend it.0 (string it.1) in
+    let step : cond (eqb byte 34) (Some ([], text)) (turn text) ≡ Some (it, rest) = sym (string_step byte text) ∙ is in
+    elim (decide (eqb byte 34)) [
+      inl quote ↦
+        let same : Some ([], text) ≡ Some (it, rest) = sym (when (Some ([], text)) (turn text) quote) ∙ step in
+        ([ byte ], ap (byte ∷◌) (second_is same), λ other. string_step byte other ∙ when (Some ([], other)) (turn other) quote ∙ both (first_is same) refl)
+    | inr more ↦
+        let (one, read, next) = bind (sym (unless (Some ([], text)) (turn text) more) ∙ step) in
+        let (left, read2, same) = bind next in
+        let (front, joined, reads) = piece_front byte text one.0 one.1 read in
+        let less : length one.1 < length (byte ∷ text) = below_some (length (byte ∷ text)) (piece (byte ∷ text)) one (piece_shrinks (byte ∷ text)) read in
+        let (back, joined2, reads2) = string_front_within fuel one.1 left.0 left.1 (omega only (h, less)) read2 in
+        (byte ∷ (front ++ back),
+          ap (byte ∷◌) (joined ∙ ap (front ++◌) (joined2 ∙ ap (back ++◌) (second_is same)) ∙ sym (append_assoc front back rest)),
+          λ other.
+            ap (λ text. string (byte ∷ text)) (append_assoc front back other)
+            ∙ string_step byte (front ++ (back ++ other))
+            ∙ unless (Some ([], front ++ (back ++ other))) (turn (front ++ (back ++ other))) more
+            ∙ into (λ it. prepend it.0 (string it.1)) (reads (back ++ other))
+            ∙ into (λ it. Some (one.0 ++ it.0, it.1)) (reads2 other)
+            ∙ both (first_is same) refl)
+    ]
+
+pub string_front : (text it rest : List ℕ) → string text ≡ Some (it, rest) → Taken string text it rest
+string_front text it rest is = string_front_within (length text) text it rest omega is
+
+-- ---- Numbers
+
+-- Whether a text starts with a byte that would go on with a number.
+abbrev pub continues : List ℕ → Bool
+continues [] = false
+continues (byte ∷ _) = is_digit byte || (eqb byte 46 || (eqb byte 101 || eqb byte 69))
+
+abbrev after_whole : List ℕ → Bool
+after_whole [] = false
+after_whole (byte ∷ _) = is_digit byte
+
+abbrev after_fraction : List ℕ → Bool
+after_fraction [] = false
+after_fraction (byte ∷ _) = is_digit byte || eqb byte 46
+
+abbrev after_exponent : List ℕ → Bool
+after_exponent [] = false
+after_exponent (byte ∷ _) = is_digit byte || (eqb byte 101 || eqb byte 69)
+
+weaken_fraction : (text : List ℕ) → continues text ≡ false → after_fraction text ≡ false
+weaken_fraction [] _ = refl
+weaken_fraction (_ ∷ _) h = grind_qf
+
+weaken_exponent : (text : List ℕ) → continues text ≡ false → after_exponent text ≡ false
+weaken_exponent [] _ = refl
+weaken_exponent (_ ∷ _) h = grind_qf
+
+weaken_whole : (text : List ℕ) → after_fraction text ≡ false → starts_with_digit text ≡ false
+weaken_whole [] _ = refl
+weaken_whole (_ ∷ _) h = grind_qf
+
+weaken_digits : (text : List ℕ) → after_exponent text ≡ false → starts_with_digit text ≡ false
+weaken_digits [] _ = refl
+weaken_digits (_ ∷ _) h = grind_qf
+
+digits_joined : (text : List ℕ) → text ≡ front_digits text ++ after_digits text
+digits_joined [] = refl
+digits_joined (byte ∷ rest) = grind (digits_joined rest)
+
+digits_stop : (other : List ℕ) → starts_with_digit other ≡ false → (front_digits other ≡ []) × (after_digits other ≡ other)
+digits_stop [] _ = (refl, refl)
+digits_stop (byte ∷ rest) h = (unless (byte ∷ front_digits rest) [] h, unless (after_digits rest) (byte ∷ rest) h)
+
+digits_again : (text other : List ℕ) → starts_with_digit other ≡ false
+    → (front_digits (front_digits text ++ other) ≡ front_digits text) × (after_digits (front_digits text ++ other) ≡ other)
+digits_again [] other h = digits_stop other h
+digits_again (byte ∷ rest) other h = go (is_digit byte) refl (digits_again rest other h)
+  where
+    go : (c : Bool) → is_digit byte ≡ c
+        → ((front_digits (front_digits rest ++ other) ≡ front_digits rest) × (after_digits (front_digits rest ++ other) ≡ other))
+        → (front_digits (cond c (byte ∷ front_digits rest) [] ++ other) ≡ cond c (byte ∷ front_digits rest) [])
+          × (after_digits (cond c (byte ∷ front_digits rest) [] ++ other) ≡ other)
+    go true is (one, two) =
+        (when (byte ∷ front_digits (front_digits rest ++ other)) [] is ∙ ap (byte ∷◌) one,
+         when (after_digits (front_digits rest ++ other)) (byte ∷ (front_digits rest ++ other)) is ∙ two)
+    go false _ _ = digits_stop other h
+
+starts_again : (text other : List ℕ) → starts_with_digit text ≡ true → starts_with_digit (front_digits text ++ other) ≡ true
+starts_again [] _ h = cc only h
+starts_again (byte ∷ rest) other h = grind
+
+mark_front : (mark text it rest : List ℕ) → after_mark mark text ≡ Some (it, rest)
+    → (starts_with_digit text ≡ true) × (it ≡ mark ++ front_digits text) × (text ≡ front_digits text ++ rest)
+      × ((other : List ℕ) → starts_with_digit other ≡ false → after_mark mark (front_digits text ++ other) ≡ Some (it, other))
+mark_front mark text it rest is =
+    elim (decide (starts_with_digit text)) [
+      inr none ↦ absurd (cc only (sym (unless (Some (mark ++ front_digits text, after_digits text)) None none) ∙ is))
+    | inl some ↦
+        let same : got (mark ++ front_digits text) (after_digits text) ≡ got it rest = sym (when (Some (mark ++ front_digits text, after_digits text)) None some) ∙ is in
+        (some, sym (first_is same), digits_joined text ∙ ap (front_digits text ++◌) (second_is same), λ other h.
+          let again = digits_again text other h in
+          when (Some (mark ++ front_digits (front_digits text ++ other), after_digits (front_digits text ++ other))) None (starts_again text other some)
+          ∙ both (ap (mark ++◌) again.0 ∙ first_is same) again.1)
+    ]
+
+fraction_front : (text it rest : List ℕ) → fraction text ≡ Some (it, rest)
+    → (text ≡ it ++ rest)
+      × ((other : List ℕ) → after_fraction other ≡ false → fraction (it ++ other) ≡ Some (it, other))
+      × ((other : List ℕ) → after_fraction other ≡ false → starts_with_digit (it ++ other) ≡ false)
+fraction_front text it rest is = go text is
+  where
+    alone : (other : List ℕ) → after_fraction other ≡ false → fraction other ≡ Some ([], other)
+    alone [] _ = refl
+    alone (byte ∷ other) h = let dot : eqb byte 46 ≡ false = grind_qf in unless (after_mark [ byte ] other) (Some ([], byte ∷ other)) dot
+    nothing : (text : List ℕ) → got [] text ≡ got it rest
+        → (text ≡ it ++ rest)
+          × ((other : List ℕ) → after_fraction other ≡ false → fraction (it ++ other) ≡ Some (it, other))
+          × ((other : List ℕ) → after_fraction other ≡ false → starts_with_digit (it ++ other) ≡ false)
+    nothing text same =
+        let empty : [] ≡ it = first_is same in
+        (second_is same ∙ ap (◌++ rest) empty,
+         (λ other h. subst (λ it. fraction (it ++ other) ≡ Some (it, other)) empty (alone other h)),
+         (λ other h. subst (λ it. starts_with_digit (it ++ other) ≡ false) empty (weaken_whole other h)))
+    go : (text : List ℕ) → fraction text ≡ Some (it, rest)
+        → (text ≡ it ++ rest)
+          × ((other : List ℕ) → after_fraction other ≡ false → fraction (it ++ other) ≡ Some (it, other))
+          × ((other : List ℕ) → after_fraction other ≡ false → starts_with_digit (it ++ other) ≡ false)
+    go [] is = nothing [] is
+    go (byte ∷ text) is =
+        elim (decide (eqb byte 46)) [
+          inr other ↦ nothing (byte ∷ text) (sym (unless (after_mark [ byte ] text) (Some ([], byte ∷ text)) other) ∙ is)
+        | inl dot ↦
+            let (_, whole_is, joined, reads) = mark_front [ byte ] text it rest (sym (when (after_mark [ byte ] text) (Some ([], byte ∷ text)) dot) ∙ is) in
+            let not_digit : is_digit byte ≡ false = grind only dot in
+            (ap (byte ∷◌) joined ∙ ap (◌++ rest) (sym whole_is),
+             (λ other h. ap (λ it. fraction (it ++ other)) whole_is
+               ∙ when (after_mark [ byte ] (front_digits text ++ other)) (Some ([], byte ∷ (front_digits text ++ other))) dot
+               ∙ reads other (weaken_whole other h)),
+             (λ other _. ap (λ it. starts_with_digit (it ++ other)) whole_is ∙ not_digit))
+        ]
+
+signed_front : (letter : ℕ) (text it rest : List ℕ) → signed letter text ≡ Some (it, rest)
+    → (back : List ℕ) × (it ≡ letter ∷ back) × (text ≡ back ++ rest)
+      × ((other : List ℕ) → starts_with_digit other ≡ false → signed letter (back ++ other) ≡ Some (it, other))
+signed_front _ [] _ _ is = cc only is
+signed_front letter (byte ∷ text) it rest is =
+    elim (decide (eqb byte 43 || eqb byte 45)) [
+      inl sign ↦
+        let (_, whole_is, joined, reads) = mark_front [ letter, byte ] text it rest
+          (sym (when (after_mark [ letter, byte ] text) (after_mark [ letter ] (byte ∷ text)) sign) ∙ is) in
+        (byte ∷ front_digits text, whole_is, ap (byte ∷◌) joined, λ other h.
+          when (after_mark [ letter, byte ] (front_digits text ++ other)) (after_mark [ letter ] (byte ∷ (front_digits text ++ other))) sign ∙ reads other h)
+    | inr plain ↦
+        let (starts, whole_is, joined, reads) = mark_front [ letter ] (byte ∷ text) it rest
+          (sym (unless (after_mark [ letter, byte ] text) (after_mark [ letter ] (byte ∷ text)) plain) ∙ is) in
+        let front : front_digits (byte ∷ text) ≡ byte ∷ front_digits text = when (byte ∷ front_digits text) [] starts in
+        (byte ∷ front_digits text, whole_is ∙ ap (letter ∷◌) front, joined ∙ ap (◌++ rest) front, λ other h.
+          unless (after_mark [ letter, byte ] (front_digits text ++ other)) (after_mark [ letter ] (byte ∷ (front_digits text ++ other))) plain
+          ∙ ap (λ front. after_mark [ letter ] (front ++ other)) (sym front) ∙ reads other h)
+    ]
+
+exponent_front : (text it rest : List ℕ) → exponent text ≡ Some (it, rest)
+    → (text ≡ it ++ rest)
+      × ((other : List ℕ) → continues other ≡ false → exponent (it ++ other) ≡ Some (it, other))
+      × ((other : List ℕ) → continues other ≡ false → after_fraction (it ++ other) ≡ false)
+exponent_front text it rest is = go text is
+  where
+    alone : (other : List ℕ) → continues other ≡ false → exponent other ≡ Some ([], other)
+    alone [] _ = refl
+    alone (byte ∷ other) h =
+        let letter : (eqb byte 101 || eqb byte 69) ≡ false = grind_qf in
+        unless (signed byte other) (Some ([], byte ∷ other)) letter
+    nothing : (text : List ℕ) → got [] text ≡ got it rest
+        → (text ≡ it ++ rest)
+          × ((other : List ℕ) → continues other ≡ false → exponent (it ++ other) ≡ Some (it, other))
+          × ((other : List ℕ) → continues other ≡ false → after_fraction (it ++ other) ≡ false)
+    nothing text same =
+        let empty : [] ≡ it = first_is same in
+        (second_is same ∙ ap (◌++ rest) empty,
+         (λ other h. subst (λ it. exponent (it ++ other) ≡ Some (it, other)) empty (alone other h)),
+         (λ other h. subst (λ it. after_fraction (it ++ other) ≡ false) empty (weaken_fraction other h)))
+    go : (text : List ℕ) → exponent text ≡ Some (it, rest)
+        → (text ≡ it ++ rest)
+          × ((other : List ℕ) → continues other ≡ false → exponent (it ++ other) ≡ Some (it, other))
+          × ((other : List ℕ) → continues other ≡ false → after_fraction (it ++ other) ≡ false)
+    go [] is = nothing [] is
+    go (byte ∷ text) is =
+        elim (decide (eqb byte 101 || eqb byte 69)) [
+          inr other ↦ nothing (byte ∷ text) (sym (unless (signed byte text) (Some ([], byte ∷ text)) other) ∙ is)
+        | inl letter ↦
+            let (back, whole_is, joined, reads) = signed_front byte text it rest (sym (when (signed byte text) (Some ([], byte ∷ text)) letter) ∙ is) in
+            let not_other : (is_digit byte || eqb byte 46) ≡ false = grind only letter in
+            (ap (byte ∷◌) joined ∙ ap (◌++ rest) (sym whole_is),
+             (λ other h. ap (λ it. exponent (it ++ other)) whole_is
+               ∙ when (signed byte (back ++ other)) (Some ([], byte ∷ (back ++ other))) letter
+               ∙ reads other (weaken_digits other (weaken_exponent other h))),
+             (λ other _. ap (λ it. after_fraction (it ++ other)) whole_is ∙ not_other))
+        ]
+
+whole_front : (byte : ℕ) (text it rest : List ℕ) → whole (byte ∷ text) ≡ Some (it, rest)
+    → (is_digit byte ≡ true) × (back : List ℕ) × (it ≡ byte ∷ back) × (text ≡ back ++ rest)
+      × ((other : List ℕ) → starts_with_digit other ≡ false → whole (it ++ other) ≡ Some (it, other))
+whole_front byte text it rest is =
+    let zero_case = λ (text : List ℕ). cond (starts_with_digit text) None (Some ([ byte ], text)) in
+    elim (decide (eqb byte 48)) [
+      inl nought ↦
+        let next : zero_case text ≡ Some (it, rest) = sym (when (zero_case text) (after_mark [] (byte ∷ text)) nought) ∙ is in
+        elim (decide (starts_with_digit text)) [
+          inl wrong ↦ absurd (cc only (sym (when None (Some ([ byte ], text)) wrong) ∙ next))
+        | inr fine ↦
+            let same : got [ byte ] text ≡ got it rest = sym (unless None (Some ([ byte ], text)) fine) ∙ next in
+            let digit_is : is_digit byte ≡ true = grind only nought in
+            (digit_is, [], sym (first_is same), second_is same, λ other h.
+              ap (λ it. whole (it ++ other)) (sym (first_is same))
+              ∙ when (zero_case other) (after_mark [] (byte ∷ other)) nought
+              ∙ unless None (Some ([ byte ], other)) h ∙ both (first_is same) refl)
+        ]
+    | inr more ↦
+        let (starts, whole_is, joined, reads) = mark_front [] (byte ∷ text) it rest (sym (unless (zero_case text) (after_mark [] (byte ∷ text)) more) ∙ is) in
+        let front : front_digits (byte ∷ text) ≡ byte ∷ front_digits text = when (byte ∷ front_digits text) [] starts in
+        let tails : text ≡ front_digits text ++ rest = ap (λ all. native_tail all) (joined ∙ ap (◌++ rest) front) in
+        (starts, front_digits text, whole_is ∙ front, tails, λ other h.
+          ap (λ it. whole (it ++ other)) (whole_is ∙ front)
+          ∙ unless (zero_case (front_digits text ++ other)) (after_mark [] (byte ∷ (front_digits text ++ other))) more
+          ∙ ap (λ front. after_mark [] (front ++ other)) (sym front) ∙ reads other h)
+    ]
+
+unsigned_front : (sign : List ℕ) (byte : ℕ) (text it rest : List ℕ) → unsigned sign (byte ∷ text) ≡ Some (it, rest)
+    → (is_digit byte ≡ true) × (back : List ℕ) × (it ≡ sign ++ byte ∷ back) × (text ≡ back ++ rest)
+      × ((other : List ℕ) → continues other ≡ false → unsigned sign (byte ∷ (back ++ other)) ≡ Some (it, other))
+unsigned_front sign byte text it rest is =
+    let (a, read_a, more) = bind is in
+    let (b, read_b, next) = bind more in
+    let (c, read_c, same) = bind next in
+    let (starts, back, a_is, joined_a, reads_a) = whole_front byte text a.0 a.1 read_a in
+    let (joined_b, reads_b, clear_b) = fraction_front a.1 b.0 b.1 read_b in
+    let (joined_c, reads_c, clear_c) = exponent_front b.1 c.0 c.1 read_c in
+    let shape : (other : List ℕ) → (back ++ (b.0 ++ c.0)) ++ other ≡ back ++ (b.0 ++ (c.0 ++ other)) =
+      λ other. append_assoc back (b.0 ++ c.0) other ∙ ap (back ++◌) (append_assoc b.0 c.0 other) in
+    let all : ((sign ++ a.0) ++ b.0) ++ c.0 ≡ sign ++ byte ∷ (back ++ (b.0 ++ c.0)) =
+      append_assoc (sign ++ a.0) b.0 c.0 ∙ append_assoc sign a.0 (b.0 ++ c.0) ∙ ap (λ a. sign ++ (a ++ (b.0 ++ c.0))) a_is in
+    (starts, back ++ (b.0 ++ c.0), sym (first_is same) ∙ all,
+      joined_a ∙ ap (back ++◌) (joined_b ∙ ap (b.0 ++◌) (joined_c ∙ ap (c.0 ++◌) (second_is same))) ∙ sym (shape rest),
+      λ other h.
+        let calm_c = clear_c other h in
+        let calm_b = clear_b (c.0 ++ other) calm_c in
+        let from_a : whole (byte ∷ ((back ++ (b.0 ++ c.0)) ++ other)) ≡ Some (a.0, b.0 ++ (c.0 ++ other)) =
+          ap (λ text. whole (byte ∷ text)) (shape other) ∙ ap (λ a. whole (a ++ (b.0 ++ (c.0 ++ other)))) (sym a_is) ∙ reads_a (b.0 ++ (c.0 ++ other)) calm_b in
+        into (λ a. and_then (fraction a.1) λ b. and_then (exponent b.1) λ c. Some (((sign ++ a.0) ++ b.0) ++ c.0, c.1)) from_a
+        ∙ into (λ b. and_then (exponent b.1) λ c. Some (((sign ++ a.0) ++ b.0) ++ c.0, c.1)) (reads_b (c.0 ++ other) calm_c)
+        ∙ into (λ c. Some (((sign ++ a.0) ++ b.0) ++ c.0, c.1)) (reads_c other h)
+        ∙ both (first_is same) refl)
+
+-- A number starts with a minus or a digit, and ends where no more of it can come.
+pub number_front : (byte : ℕ) (text it rest : List ℕ) → number (byte ∷ text) ≡ Some (it, rest)
+    → ((eqb byte 45 || is_digit byte) ≡ true) × (back : List ℕ) × (it ≡ byte ∷ back) × (text ≡ back ++ rest)
+      × ((other : List ℕ) → continues other ≡ false → number (it ++ other) ≡ Some (it, other))
+number_front byte text it rest is =
+    elim (decide (eqb byte 45)) [
+      inr plain ↦
+        let (starts, back, it_is, joined, reads) = unsigned_front [] byte text it rest (sym (unless (unsigned [ byte ] text) (unsigned [] (byte ∷ text)) plain) ∙ is) in
+        let head : (eqb byte 45 || is_digit byte) ≡ true = ap (λ c. c || is_digit byte) plain ∙ starts in
+        (head, back, it_is, joined, λ other h.
+          ap (λ it. number (it ++ other)) it_is
+          ∙ unless (unsigned [ byte ] (back ++ other)) (unsigned [] (byte ∷ (back ++ other))) plain ∙ reads other h)
+    | inl minus ↦ negative text (sym (when (unsigned [ byte ] text) (unsigned [] (byte ∷ text)) minus) ∙ is) minus
+    ]
+  where
+    negative : (text : List ℕ) → unsigned [ byte ] text ≡ Some (it, rest) → eqb byte 45 ≡ true
+        → ((eqb byte 45 || is_digit byte) ≡ true) × (back : List ℕ) × (it ≡ byte ∷ back) × (text ≡ back ++ rest)
+          × ((other : List ℕ) → continues other ≡ false → number (it ++ other) ≡ Some (it, other))
+    negative [] is _ = cc only is
+    negative (next ∷ text) is minus =
+        let (_, back, it_is, joined, reads) = unsigned_front [ byte ] next text it rest is in
+        (ap (λ c. c || is_digit byte) minus, next ∷ back, it_is, ap (next ∷◌) joined, λ other h.
+          ap (λ it. number (it ++ other)) it_is
+          ∙ when (unsigned [ byte ] (next ∷ (back ++ other))) (unsigned [] (byte ∷ (next ∷ (back ++ other)))) minus ∙ reads other h)

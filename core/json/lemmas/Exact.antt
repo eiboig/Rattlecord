@@ -1,0 +1,465 @@
+-- The reader takes exactly the texts of the grammar with at most 64 levels, and gives the value that they spell.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.json.specs.Grammar use Fits, IsJson, IsNumber, IsString, ItemsFit, Led, MembersFit, Padded, Space, Spells, SpellsItems, SpellsMember, SpellsMembers
+from Rattle.json.specs.Lemmas.Facts use Below, below_some, items_step, member_by_shrinks, space_shrinks, value_shrinks
+from Rattle.json.specs.Lemmas.Lexemes use bind, both, continues, decide, first_is, got, into, number_front, second_is, space_front, space_goes, string_front, unless, when, word_front
+from Rattle.json.specs.Reading use
+    after_colon, after_item, after_space, after_word, and_then, array_by, closed_or, is_digit, is_space, items, items_within,
+    member_by, member_from, number, object_by, only_space, only_spaces, parse, prepend_all, sequence, string, value, value_from
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list, Json-list-back, Json-list-cons, Json-list-nil, Json-list-view, Member, Member-list, Member-list-back, Member-list-cons, Member-list-nil, Member-list-view, Null, Number, Object, Text, make
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+suc_le : {a b : ℕ} → a ≤ b → suc a ≤ suc b
+suc_le h = omega only h
+
+≤-trans : {a b c : ℕ} → a ≤ b → b ≤ c → a ≤ c
+≤-trans p q = omega only (p, q)
+
+items_back : (all : Json-list) → Json-list-back (Json-list-view all) ≡ all
+items_back Json-list-nil = refl
+items_back (Json-list-cons it rest) = ap (Json-list-cons it) (items_back rest)
+
+members_back : (all : Member-list) → Member-list-back (Member-list-view all) ≡ all
+members_back Member-list-nil = refl
+members_back (Member-list-cons it rest) = ap (Member-list-cons it) (members_back rest)
+
+is_byte : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+is_byte a b h = grind
+
+calm_after : (space : List ℕ) (byte : ℕ) (rest : List ℕ) → only_spaces space ≡ true → continues (byte ∷ rest) ≡ false
+    → continues (space ++ byte ∷ rest) ≡ false
+calm_after [] _ _ _ h = h
+calm_after (first ∷ space) _ _ all _ = grind_qf
+
+calm_space : (space : List ℕ) → only_spaces space ≡ true → continues space ≡ false
+calm_space [] _ = refl
+calm_space (first ∷ space) all = grind_qf
+
+-- ---- What the grammar allows is read
+
+-- The last item, and one with more behind it.
+mod _ {A : Type 0} (read : List ℕ → Option (A × List ℕ)) (shrinks : (text : List ℕ) → Below (length text) (read text)) (close : ℕ) where
+  last_item : (it : A) (text space rest : List ℕ) → only_spaces space ≡ true → is_space close ≡ false
+      → read text ≡ Some (it, space ++ close ∷ rest) → eqb close close ≡ true → items read close text ≡ Some ([ it ], rest)
+  last_item it text space rest blank solid is same =
+      items_step read shrinks close text
+      ∙ into (λ it. after_item close (items read close) it.0 (after_space it.1)) is
+      ∙ ap (after_item close (items read close) it) (space_goes space (close ∷ rest) blank ∙ unless (after_space rest) (close ∷ rest) solid)
+      ∙ when (Some ([ it ], rest)) (cond (eqb close 44) (prepend_all [ it ] (items read close rest)) None) same
+
+  more_items : (it : A) (all : List A) (text space back rest : List ℕ) → only_spaces space ≡ true → eqb 44 close ≡ false
+      → read text ≡ Some (it, space ++ 44 ∷ back) → items read close back ≡ Some (all, rest)
+      → items read close text ≡ Some (it ∷ all, rest)
+  more_items it all text space back rest blank other is later =
+      items_step read shrinks close text
+      ∙ into (λ it. after_item close (items read close) it.0 (after_space it.1)) is
+      ∙ ap (after_item close (items read close) it) (space_goes space (44 ∷ back) blank)
+      ∙ unless (Some ([ it ], back)) (prepend_all [ it ] (items read close back)) other
+      ∙ ap (prepend_all [ it ]) later
+
+  -- If a first item can be read, the sequence isn't an empty one.
+  not_empty : (text : List ℕ) (all : List A) (rest : List ℕ)
+      → ((after : List ℕ) → after_space text ≡ close ∷ after → read text ≡ None)
+      → (after_space text ≡ [] → read text ≡ None)
+      → items read close text ≡ Some (all, rest) → sequence read close text ≡ Some (all, rest)
+  not_empty text all rest closed ended is = go (after_space text) refl
+    where
+      nothing : read text ≡ None → ⊥
+      nothing none = cc only (sym (items_step read shrinks close text ∙ ap (λ it. and_then it λ it. after_item close (items read close) it.0 (after_space it.1)) none) ∙ is)
+      go : (after : List ℕ) → after_space text ≡ after → closed_or close (items read close text) after ≡ Some (all, rest)
+      go [] same = absurd (nothing (ended same))
+      go (byte ∷ after) same = elim (decide (eqb byte close)) [
+          inl yes_so ↦ absurd (nothing (closed after (same ∙ ap (λ b. b ∷ after) (is_byte byte close yes_so))))
+        | inr not_so ↦ unless (Some ([], after)) (items read close text) not_so ∙ is
+        ]
+
+-- No value starts with a closing byte.
+value_ends : (levels : ℕ) (text after : List ℕ) → after_space text ≡ 93 ∷ after → value levels text ≡ None
+value_ends zero _ _ _ = refl
+value_ends (suc levels) text after is = ap (value_from (value levels)) is
+
+value_empty : (levels : ℕ) (text : List ℕ) → after_space text ≡ [] → value levels text ≡ None
+value_empty zero _ _ = refl
+value_empty (suc levels) text is = ap (value_from (value levels)) is
+
+-- What a value's own text gives, with no space before it.
+abbrev Reads : (levels : ℕ) → Json → (text rest : List ℕ) → Type 0
+Reads levels it text rest = (after_space (text ++ rest) ≡ text ++ rest) × (value_from (value levels) (text ++ rest) ≡ Some (it, rest))
+
+led_reads : (levels : ℕ) (it : Json) (text rest : List ℕ) → Led (Spells it) text
+    → ((body : List ℕ) → Spells it body → Reads levels it body rest) → value (suc levels) (text ++ rest) ≡ Some (it, rest)
+led_reads levels it text rest (space, body, joined, blank, spells) reads =
+    let (solid, is) = reads body spells in
+    ap (λ text. value_from (value levels) (after_space (text ++ rest))) joined
+    ∙ ap (λ text. value_from (value levels) (after_space text)) (append_assoc space body rest)
+    ∙ ap (value_from (value levels)) (space_goes space (body ++ rest) blank ∙ solid)
+    ∙ is
+
+number_reads : (levels : ℕ) (it rest : List ℕ) → number it ≡ Some (it, []) → continues rest ≡ false → Reads levels (Number it) it rest
+number_reads _ [] _ is _ = cc only is
+number_reads levels (byte ∷ text) rest is calm =
+    let (head, _, _, _, reads) = number_front byte text (byte ∷ text) [] is in
+    let solid : is_space byte ≡ false = grind only head in
+    let a : eqb byte 34 ≡ false = grind only head in
+    let b : eqb byte 91 ≡ false = grind only head in
+    let c : eqb byte 123 ≡ false = grind only head in
+    let d : eqb byte 110 ≡ false = grind only head in
+    let e : eqb byte 116 ≡ false = grind only head in
+    let f : eqb byte 102 ≡ false = grind only head in
+    (unless (after_space (text ++ rest)) (byte ∷ (text ++ rest)) solid,
+      unless _ _ a ∙ unless _ _ b ∙ unless _ _ c ∙ unless _ _ d ∙ unless _ _ e ∙ unless _ _ f
+      ∙ into (λ it. Some (Number it.0, it.1)) (reads rest calm))
+
+string_reads : (it text rest : List ℕ) → string text ≡ Some (it, []) → string (text ++ rest) ≡ Some (it, rest)
+string_reads it text rest is =
+    let (front, joined, reads) = string_front text it [] is in
+    ap (λ text. string (text ++ rest)) (joined ∙ append-nil front) ∙ reads rest
+
+sum_case : (space : List ℕ) (rest : List ℕ) (text it : List ℕ) → text ≡ it ++ space → text ++ rest ≡ it ++ (space ++ rest)
+sum_case space rest text it is = ap (◌++ rest) is ∙ append_assoc it space rest
+
+split_comma : (text front back rest it space : List ℕ) → text ≡ front ++ 44 ∷ back → front ≡ it ++ space
+    → text ++ rest ≡ it ++ (space ++ 44 ∷ (back ++ rest))
+split_comma text front back rest it space is front_is =
+    ap (◌++ rest) is ∙ append_assoc front (44 ∷ back) rest ∙ ap (◌++ (44 ∷ (back ++ rest))) front_is ∙ append_assoc it space (44 ∷ (back ++ rest))
+
+member_spelled : (name : List ℕ) (it : Json) (levels : ℕ) (text rest : List ℕ) → Led (SpellsMember (make name it)) text
+    → ((back : List ℕ) → Led (Spells it) back → value levels (back ++ rest) ≡ Some (it, rest)) → member_by (value levels) (text ++ rest) ≡ Some (make name it, rest)
+member_spelled name it levels text rest (space, body, joined, blank, (quoted, gap, back, body_is, (inside, quoted_is, is), gap_blank, spells)) reads =
+    let after : List ℕ = gap ++ 58 ∷ (back ++ rest) in
+    let whole_body : body ≡ 34 ∷ (inside ++ (gap ++ 58 ∷ back)) = body_is ∙ ap (λ quoted. quoted ++ (gap ++ 58 ∷ back)) quoted_is in
+    let whole : text ++ rest ≡ space ++ (34 ∷ (inside ++ after)) =
+      ap (◌++ rest) (joined ∙ ap (space ++◌) whole_body)
+      ∙ append_assoc space (34 ∷ (inside ++ (gap ++ 58 ∷ back))) rest
+      ∙ ap (λ text. space ++ 34 ∷ text) (append_assoc inside (gap ++ 58 ∷ back) rest ∙ ap (inside ++◌) (append_assoc gap (58 ∷ back) rest)) in
+    ap (λ text. member_from (value levels) (after_space text)) whole
+    ∙ ap (member_from (value levels)) (space_goes space (34 ∷ (inside ++ after)) blank)
+    ∙ into (λ name. after_colon (value levels) name.0 (after_space name.1)) (string_reads name inside after is)
+    ∙ ap (after_colon (value levels) name) (space_goes gap (58 ∷ (back ++ rest)) gap_blank)
+    ∙ into (λ it. Some (make name it.0, it.1)) (reads back spells)
+
+led : (it : Json) (levels : ℕ) (text rest : List ℕ) → Led (Spells it) text → Fits levels it
+    → ((inner : ℕ) (body : List ℕ) → Spells it body → Fits (suc inner) it → Reads inner it body rest)
+    → value levels (text ++ rest) ≡ Some (it, rest)
+led it zero _ _ _ none _ = absurd none
+led it (suc levels) text rest spells fits reads = led_reads levels it text rest spells (λ body spells. reads levels body spells fits)
+
+mutual
+  spelled : (it : Json) (levels : ℕ) (text rest : List ℕ) → Spells it text → Fits (suc levels) it → continues rest ≡ false → Reads levels it text rest
+  spelled Null levels text rest is _ _ = subst (λ text. Reads levels Null text rest) (sym is) (refl, refl)
+  spelled (Boolean true) levels text rest is _ _ = subst (λ text. Reads levels (Boolean true) text rest) (sym is) (refl, refl)
+  spelled (Boolean false) levels text rest is _ _ = subst (λ text. Reads levels (Boolean false) text rest) (sym is) (refl, refl)
+  spelled (Number it) levels text rest (same, is) _ calm = subst (λ text. Reads levels (Number it) text rest) (sym same) (number_reads levels it rest is calm)
+  spelled (Text it) levels text rest (inside, same, is) _ _ =
+      subst (λ text. Reads levels (Text it) text rest) (sym same) (refl, into (λ it. Some (Text it.0, it.1)) (string_reads it inside rest is))
+  spelled (Array all) levels text rest (inside, same, spells) fits _ =
+      subst (λ text. Reads levels (Array all) text rest) (sym same) (refl,
+        ap (array_by (value levels)) (append_assoc inside [ 93 ] rest)
+        ∙ into (λ it. Some (Array (Json-list-back it.0), it.1)) (items_spelled all levels inside rest spells fits)
+        ∙ both (ap Array (items_back all)) refl)
+  spelled (Object all) levels text rest (inside, same, spells) fits _ =
+      subst (λ text. Reads levels (Object all) text rest) (sym same) (refl,
+        ap (object_by (value levels)) (append_assoc inside [ 125 ] rest)
+        ∙ into (λ it. Some (Object (Member-list-back it.0), it.1)) (members_spelled all levels inside rest spells fits)
+        ∙ both (ap Object (members_back all)) refl)
+
+  items_spelled : (all : Json-list) (levels : ℕ) (inside rest : List ℕ) → SpellsItems all inside → ItemsFit levels all
+      → sequence (value levels) 93 (inside ++ 93 ∷ rest) ≡ Some (Json-list-view all, rest)
+  items_spelled Json-list-nil levels inside rest blank _ =
+      ap (closed_or 93 (items (value levels) 93 (inside ++ 93 ∷ rest))) (space_goes inside (93 ∷ rest) blank)
+  items_spelled (Json-list-cons it more) levels inside rest spells fits =
+      let text : List ℕ = inside ++ 93 ∷ rest in
+      not_empty (value levels) (value_shrinks levels) 93 text (Json-list-view (Json-list-cons it more)) rest
+        (value_ends levels text) (value_empty levels text) (some_items it more levels inside rest (λ inner body rest spells fits calm. spelled it inner body rest spells fits calm) spells fits)
+
+  some_items : (it : Json) (more : Json-list) (levels : ℕ) (inside rest : List ℕ)
+      → ((inner : ℕ) (body rest : List ℕ) → Spells it body → Fits (suc inner) it → continues rest ≡ false → Reads inner it body rest)
+      → SpellsItems (Json-list-cons it more) inside → ItemsFit levels (Json-list-cons it more)
+      → items (value levels) 93 (inside ++ 93 ∷ rest) ≡ Some (it ∷ Json-list-view more, rest)
+  some_items it Json-list-nil levels inside rest reads (front, space, joined, spells, blank) (fits, _) =
+      last_item (value levels) (value_shrinks levels) 93 it (inside ++ 93 ∷ rest) space rest blank refl
+        (ap (value levels) (sum_case space (93 ∷ rest) inside front joined)
+          ∙ led it levels front (space ++ 93 ∷ rest) spells fits (λ inner body spells fits. reads inner body (space ++ 93 ∷ rest) spells fits (calm_after space 93 rest blank refl))) refl
+  some_items it (Json-list-cons next more) levels inside rest reads (front, back, joined, (body, space, front_is, spells, blank), later) (fits, all_fit) =
+      more_items (value levels) (value_shrinks levels) 93 it (Json-list-view (Json-list-cons next more)) (inside ++ 93 ∷ rest) space (back ++ 93 ∷ rest) rest blank refl
+        (ap (value levels) (split_comma inside front back (93 ∷ rest) body space joined front_is)
+          ∙ led it levels body (space ++ 44 ∷ (back ++ 93 ∷ rest)) spells fits (λ inner body spells fits. reads inner body (space ++ 44 ∷ (back ++ 93 ∷ rest)) spells fits (calm_after space 44 (back ++ 93 ∷ rest) blank refl)))
+        (some_items next more levels back rest (λ inner body rest spells fits calm. spelled next inner body rest spells fits calm) later all_fit)
+
+  members_spelled : (all : Member-list) (levels : ℕ) (inside rest : List ℕ) → SpellsMembers all inside → MembersFit levels all
+      → sequence (member_by (value levels)) 125 (inside ++ 125 ∷ rest) ≡ Some (Member-list-view all, rest)
+  members_spelled Member-list-nil levels inside rest blank _ =
+      ap (closed_or 125 (items (member_by (value levels)) 125 (inside ++ 125 ∷ rest))) (space_goes inside (125 ∷ rest) blank)
+  members_spelled (Member-list-cons (make name it) more) levels inside rest spells fits =
+      let text : List ℕ = inside ++ 125 ∷ rest in
+      not_empty (member_by (value levels)) (member_by_shrinks (value levels) (value_shrinks levels)) 125 text (Member-list-view (Member-list-cons (make name it) more)) rest
+        (λ _ is. ap (member_from (value levels)) is) (λ is. ap (member_from (value levels)) is) (some_members name it more levels inside rest (λ inner body rest spells fits calm. spelled it inner body rest spells fits calm) spells fits)
+
+  some_members : (name : List ℕ) (it : Json) (more : Member-list) (levels : ℕ) (inside rest : List ℕ)
+      → ((inner : ℕ) (body rest : List ℕ) → Spells it body → Fits (suc inner) it → continues rest ≡ false → Reads inner it body rest)
+      → SpellsMembers (Member-list-cons (make name it) more) inside → MembersFit levels (Member-list-cons (make name it) more)
+      → items (member_by (value levels)) 125 (inside ++ 125 ∷ rest) ≡ Some (make name it ∷ Member-list-view more, rest)
+  some_members name it Member-list-nil levels inside rest reads (front, space, joined, spells, blank) (fits, _) =
+      last_item (member_by (value levels)) (member_by_shrinks (value levels) (value_shrinks levels)) 125 (make name it) (inside ++ 125 ∷ rest) space rest blank refl
+        (ap (member_by (value levels)) (sum_case space (125 ∷ rest) inside front joined)
+          ∙ member_spelled name it levels front (space ++ 125 ∷ rest) spells (λ back spells. led it levels back (space ++ 125 ∷ rest) spells fits (λ inner body spells fits. reads inner body (space ++ 125 ∷ rest) spells fits (calm_after space 125 rest blank refl)))) refl
+  some_members name it (Member-list-cons (make called next) more) levels inside rest reads (front, back, joined, (body, space, front_is, spells, blank), later) (fits, all_fit) =
+      more_items (member_by (value levels)) (member_by_shrinks (value levels) (value_shrinks levels)) 125 (make name it) (Member-list-view (Member-list-cons (make called next) more))
+        (inside ++ 125 ∷ rest) space (back ++ 125 ∷ rest) rest blank refl
+        (ap (member_by (value levels)) (split_comma inside front back (125 ∷ rest) body space joined front_is)
+          ∙ member_spelled name it levels body (space ++ 44 ∷ (back ++ 125 ∷ rest)) spells (λ after spells. led it levels after (space ++ 44 ∷ (back ++ 125 ∷ rest)) spells fits (λ inner body spells fits. reads inner body (space ++ 44 ∷ (back ++ 125 ∷ rest)) spells fits (calm_after space 44 (back ++ 125 ∷ rest) blank refl))))
+        (some_members called next more levels back rest (λ inner body rest spells fits calm. spelled next inner body rest spells fits calm) later all_fit)
+
+-- Every JSON text with at most 64 levels is read, as the value that it spells.
+pub complete : (it : Json) (text : List ℕ) → IsJson it text → Fits 64 it → parse text ≡ Some it
+complete it text (front, space, joined, spells, blank) fits =
+    into (λ it. only_space it.0 (after_space it.1)) (ap (value 64) joined ∙ led it 64 front space spells fits (λ inner body spells fits. spelled it inner body space spells fits (calm_space space blank)))
+    ∙ ap (only_space it) (ap after_space (sym (append-nil space)) ∙ space_goes space [] blank)
+
+-- ---- What is read is what the grammar allows
+
+led_from : (P : List ℕ → Type 0) (text body rest : List ℕ) → after_space text ≡ body ++ rest → P body → (it : List ℕ) × (text ≡ it ++ rest) × Led P it
+led_from P text body rest is holds =
+    let (space, joined, blank) = space_front text in
+    (space ++ body, joined ∙ ap (space ++◌) is ∙ sym (append_assoc space body rest), (space, body, refl, blank, holds))
+
+-- What a reader of `A` promises of each text that it takes.
+abbrev Sound : {A : Type 0} → (A → List ℕ → Type 0) → (List ℕ → Option (A × List ℕ)) → Type 0
+Sound {A} P read = (text : List ℕ) (it : A) (rest : List ℕ) → read text ≡ Some (it, rest) → (front : List ℕ) × (text ≡ front ++ rest) × P it front
+
+-- An item's text and the space after it.
+abbrev Spaced : (List ℕ → Type 0) → List ℕ → Type 0
+Spaced P text = (body space : List ℕ) × (text ≡ body ++ space) × P body × Space space
+
+-- The items of a list, each with its own text, and commas between them.
+abbrev Listed : {A : Type 0} → (A → List ℕ → Type 0) → List A → List ℕ → Type 0
+Listed _ [] text = Space text
+Listed P (it ∷ []) text = Spaced (P it) text
+Listed P (it ∷ next ∷ rest) text = (front back : List ℕ) × (text ≡ front ++ 44 ∷ back) × Spaced (P it) front × Listed P (next ∷ rest) back
+
+abbrev Among : {A : Type 0} → (A → List ℕ → Type 0) → (close : ℕ) (text : List ℕ) (all : List A) (rest : List ℕ) → Type 0
+Among {A} P close text all rest =
+    (head : A) × (tail : List A) × (inside : List ℕ) × (all ≡ head ∷ tail) × (text ≡ inside ++ close ∷ rest) × Listed P (head ∷ tail) inside
+
+mod _ {A : Type 0} (P : A → List ℕ → Type 0) (read : List ℕ → Option (A × List ℕ)) (shrinks : (text : List ℕ) → Below (length text) (read text))
+    (sound : Sound P read) (close : ℕ) where
+  among : (fuel : ℕ) (text : List ℕ) (all : List A) (rest : List ℕ) → length text ≤ fuel
+      → items read close text ≡ Some (all, rest) → Among P close text all rest
+  among zero [] all rest _ is = cc only is
+  among zero (_ ∷ _) _ _ h _ = absurd (omega only h)
+  among (suc fuel) text all rest h is =
+      let (one, taken, more) = bind (sym (items_step read shrinks close text) ∙ is) in
+      let (body, joined, holds) = sound text one.0 one.1 taken in
+      let (space, gap, blank) = space_front one.1 in
+      let less : length one.1 < length text = below_some (length text) (read text) one (shrinks text) taken in
+      go one.0 body space (after_space one.1) (joined ∙ ap (body ++◌) gap) holds blank more
+        (λ after later short is. among fuel after later.0 later.1 (omega only (short, h)) is)
+        (≤-trans (suc_le (space_shrinks one.1)) less)
+    where
+      go : (it : A) (body space after : List ℕ) → text ≡ body ++ (space ++ after) → P it body → Space space
+          → after_item close (items read close) it after ≡ Some (all, rest)
+          → ((back : List ℕ) (later : List A × List ℕ) → length back < length text → items read close back ≡ Some later → Among P close back later.0 later.1)
+          → length after < length text → Among P close text all rest
+      go _ _ _ [] _ _ _ is _ _ = cc only is
+      go it body space (byte ∷ after) joined holds blank is again short =
+          let comma : Option (List A × List ℕ) = cond (eqb byte 44) (prepend_all [ it ] (items read close after)) None in
+          elim (decide (eqb byte close)) [
+            inl ends ↦
+              let same : got [ it ] after ≡ got all rest = sym (when (Some ([ it ], after)) comma ends) ∙ is in
+              (it, [], body ++ space, sym (first_is same),
+                joined ∙ sym (append_assoc body space (byte ∷ after)) ∙ ap (λ byte. (body ++ space) ++ byte ∷ after) (is_byte byte close ends)
+                  ∙ ap (λ after. (body ++ space) ++ close ∷ after) (second_is same),
+                (body, space, refl, holds, blank))
+          | inr goes ↦
+              let next : comma ≡ Some (all, rest) = sym (unless (Some ([ it ], after)) comma goes) ∙ is in
+              elim (decide (eqb byte 44)) [
+                inr wrong ↦ absurd (cc only (sym (unless (prepend_all [ it ] (items read close after)) None wrong) ∙ next))
+              | inl so ↦
+                  let (later, later_is, same) = bind (sym (when (prepend_all [ it ] (items read close after)) None so) ∙ next) in
+                  let (head, tail, inside, all_is, back_is, listed) = again after later (omega only short) later_is in
+                  (it, head ∷ tail, (body ++ space) ++ 44 ∷ inside, sym (first_is same) ∙ ap (it ∷◌) all_is,
+                    joined ∙ sym (append_assoc body space (byte ∷ after)) ∙ ap (λ byte. (body ++ space) ++ byte ∷ after) (is_byte byte 44 so)
+                      ∙ ap (λ after. (body ++ space) ++ 44 ∷ after) (back_is ∙ ap (λ rest. inside ++ close ∷ rest) (second_is same))
+                      ∙ sym (append_assoc (body ++ space) (44 ∷ inside) (close ∷ rest)),
+                    (body ++ space, inside, refl, (body, space, refl, holds, blank), listed))
+              ]
+          ]
+
+  sequence_sound : (text : List ℕ) (all : List A) (rest : List ℕ) → sequence read close text ≡ Some (all, rest)
+      → (inside : List ℕ) × (text ≡ inside ++ close ∷ rest) × Listed P all inside
+  sequence_sound text all rest is = let (space, gap, blank) = space_front text in go space (after_space text) gap blank is
+    where
+      go : (space after : List ℕ) → text ≡ space ++ after → Space space → closed_or close (items read close text) after ≡ Some (all, rest)
+          → (inside : List ℕ) × (text ≡ inside ++ close ∷ rest) × Listed P all inside
+      go _ [] _ _ is = cc only is
+      go space (byte ∷ after) gap blank is =
+          elim (decide (eqb byte close)) [
+            inl ends ↦
+              let same : got [] after ≡ got all rest = sym (when (Some ([], after)) (items read close text) ends) ∙ is in
+              (space, gap ∙ ap (λ byte. space ++ byte ∷ after) (is_byte byte close ends) ∙ ap (λ after. space ++ close ∷ after) (second_is same),
+                subst (λ all. Listed P all space) (first_is same) blank)
+          | inr goes ↦
+              let (head, tail, inside, all_is, text_is, listed) = among (length text) text all rest (omega) (sym (unless (Some ([], after)) (items read close text) goes) ∙ is) in
+              (inside, text_is, subst (λ all. Listed P all inside) (sym all_is) listed)
+          ]
+
+abbrev IsValue : (levels : ℕ) → Json → List ℕ → Type 0
+IsValue levels it text = Led (Spells it) text × Fits levels it
+
+abbrev IsMember : (levels : ℕ) → Member → List ℕ → Type 0
+IsMember levels (make name it) text = Led (SpellsMember (make name it)) text × Fits levels it
+
+items_listed : (levels : ℕ) (all : List Json) (inside : List ℕ) → Listed (IsValue levels) all inside
+    → SpellsItems (Json-list-back all) inside × ItemsFit levels (Json-list-back all)
+items_listed _ [] _ blank = (blank, tt)
+items_listed _ (_ ∷ []) _ (body, space, joined, (spells, fits), blank) = ((body, space, joined, spells, blank), (fits, tt))
+items_listed levels (_ ∷ next ∷ rest) _ (front, back, joined, (body, space, front_is, (spells, fits), blank), later) =
+    let (others, all_fit) = items_listed levels (next ∷ rest) back later in
+    ((front, back, joined, (body, space, front_is, spells, blank), others), (fits, all_fit))
+
+members_listed : (levels : ℕ) (all : List Member) (inside : List ℕ) → Listed (IsMember levels) all inside
+    → SpellsMembers (Member-list-back all) inside × MembersFit levels (Member-list-back all)
+members_listed _ [] _ blank = (blank, tt)
+members_listed _ (make _ _ ∷ []) _ (body, space, joined, (spells, fits), blank) = ((body, space, joined, spells, blank), (fits, tt))
+members_listed levels (make _ _ ∷ next ∷ rest) _ (front, back, joined, (body, space, front_is, (spells, fits), blank), later) =
+    let (others, all_fit) = members_listed levels (next ∷ rest) back later in
+    ((front, back, joined, (body, space, front_is, spells, blank), others), (fits, all_fit))
+
+string_sound : (text it rest : List ℕ) → string text ≡ Some (it, rest)
+    → (inside : List ℕ) × (text ≡ inside ++ rest) × (string inside ≡ Some (it, []))
+string_sound text it rest is =
+    let (front, joined, reads) = string_front text it rest is in
+    (front, joined, ap string (sym (append-nil front)) ∙ reads [])
+
+mod _ (levels : ℕ) (sound : Sound (IsValue levels) (value levels)) where
+  member_sound : Sound (IsMember levels) (member_by (value levels))
+  member_sound text it rest is = let (space, gap, blank) = space_front text in go space (after_space text) gap blank is
+    where
+      go : (space after : List ℕ) → text ≡ space ++ after → Space space → member_from (value levels) after ≡ Some (it, rest)
+          → (front : List ℕ) × (text ≡ front ++ rest) × IsMember levels it front
+      go _ [] _ _ is = cc only is
+      go space (byte ∷ after) gap blank is =
+          let named : Option (Member × List ℕ) = and_then (string after) λ name. after_colon (value levels) name.0 (after_space name.1) in
+          elim (decide (eqb byte 34)) [
+            inr wrong ↦ absurd (cc only (sym (unless named None wrong) ∙ is))
+          | inl quote ↦
+              let (name, name_is, more) = bind (sym (when named None quote) ∙ is) in
+              let (inside, inside_is, reads) = string_sound after name.0 name.1 name_is in
+              let (hole, hole_is, hole_blank) = space_front name.1 in
+              colon space inside hole name.0 (after_space name.1)
+                (gap ∙ ap (λ byte. space ++ byte ∷ after) (is_byte byte 34 quote) ∙ ap (λ after. space ++ 34 ∷ after) (inside_is ∙ ap (inside ++◌) hole_is))
+                blank hole_blank reads more
+          ]
+        where
+          colon : (space inside hole name after : List ℕ) → text ≡ space ++ 34 ∷ (inside ++ (hole ++ after)) → Space space → Space hole
+              → string inside ≡ Some (name, []) → after_colon (value levels) name after ≡ Some (it, rest)
+              → (front : List ℕ) × (text ≡ front ++ rest) × IsMember levels it front
+          colon _ _ _ _ [] _ _ _ _ is = cc only is
+          colon space inside hole name (byte ∷ after) text_is blank hole_blank reads is =
+              let valued : Option (Member × List ℕ) = and_then (value levels after) λ it. Some (make name it.0, it.1) in
+              elim (decide (eqb byte 58)) [
+                inr wrong ↦ absurd (cc only (sym (unless valued None wrong) ∙ is))
+              | inl so ↦
+                  let (one, one_is, same) = bind (sym (when valued None so) ∙ is) in
+                  let (back, back_is, (spells, fits)) = sound after one.0 one.1 one_is in
+                  let body : List ℕ = (34 ∷ inside) ++ (hole ++ 58 ∷ back) in
+                  (space ++ body,
+                    text_is ∙ ap (λ byte. space ++ 34 ∷ (inside ++ (hole ++ byte ∷ after))) (is_byte byte 58 so)
+                      ∙ ap (λ after. space ++ 34 ∷ (inside ++ (hole ++ 58 ∷ after))) (back_is ∙ ap (back ++◌) (second_is same))
+                      ∙ ap (λ text. space ++ 34 ∷ text) (ap (inside ++◌) (sym (append_assoc hole (58 ∷ back) rest)) ∙ sym (append_assoc inside (hole ++ 58 ∷ back) rest))
+                      ∙ sym (append_assoc space body rest),
+                    subst (λ it. IsMember levels it (space ++ body)) (first_is same)
+                      ((space, body, refl, blank, (34 ∷ inside, hole, back, refl, (inside, refl, reads), hole_blank, spells)), fits))
+              ]
+
+  -- Of a value whose text comes first.
+  body_sound : (text : List ℕ) (it : Json) (rest : List ℕ) → value_from (value levels) text ≡ Some (it, rest)
+      → (body : List ℕ) × (text ≡ body ++ rest) × (Spells it body × Fits (suc levels) it)
+  body_sound [] _ _ is = cc only is
+  body_sound (byte ∷ text) it rest is =
+      let A : Option (Json × List ℕ) = and_then (string text) λ it. Some (Text it.0, it.1) in
+      let N : Option (Json × List ℕ) = and_then (after_word [ 117, 108, 108 ] text) λ it. Some (Null, it) in
+      let T : Option (Json × List ℕ) = and_then (after_word [ 114, 117, 101 ] text) λ it. Some (Boolean true, it) in
+      let F : Option (Json × List ℕ) = and_then (after_word [ 97, 108, 115, 101 ] text) λ it. Some (Boolean false, it) in
+      let D : Option (Json × List ℕ) = and_then (number (byte ∷ text)) λ it. Some (Number it.0, it.1) in
+      let f : Option (Json × List ℕ) = cond (eqb byte 102) F D in
+      let t : Option (Json × List ℕ) = cond (eqb byte 116) T f in
+      let n : Option (Json × List ℕ) = cond (eqb byte 110) N t in
+      let o : Option (Json × List ℕ) = cond (eqb byte 123) (object_by (value levels) text) n in
+      let a : Option (Json × List ℕ) = cond (eqb byte 91) (array_by (value levels) text) o in
+      elim (decide (eqb byte 34)) [
+        inl so ↦
+          let (one, one_is, same) = bind (sym (when A a so) ∙ is) in
+          let (inside, joined, reads) = string_sound text one.0 one.1 one_is in
+          (34 ∷ inside, start 34 so inside one.1 joined (second_is same),
+            subst (λ it. Spells it (34 ∷ inside) × Fits (suc levels) it) (first_is same) ((inside, refl, reads), tt))
+      | inr no1 ↦ let is1 : a ≡ Some (it, rest) = sym (unless A a no1) ∙ is in elim (decide (eqb byte 91)) [
+        inl so ↦
+          let (one, one_is, same) = bind (sym (when (array_by (value levels) text) o so) ∙ is1) in
+          let (inside, joined, listed) = sequence_sound (IsValue levels) (value levels) (value_shrinks levels) sound 93 text one.0 one.1 one_is in
+          let (spells, fits) = items_listed levels one.0 inside listed in
+          (91 ∷ (inside ++ [ 93 ]), start 91 so (inside ++ [ 93 ]) one.1 (joined ∙ sym (append_assoc inside [ 93 ] one.1)) (second_is same),
+            subst (λ it. Spells it (91 ∷ (inside ++ [ 93 ])) × Fits (suc levels) it) (first_is same) ((inside, refl, spells), fits))
+      | inr no2 ↦ let is2 : o ≡ Some (it, rest) = sym (unless (array_by (value levels) text) o no2) ∙ is1 in elim (decide (eqb byte 123)) [
+        inl so ↦
+          let (one, one_is, same) = bind (sym (when (object_by (value levels) text) n so) ∙ is2) in
+          let (inside, joined, listed) =
+            sequence_sound (IsMember levels) (member_by (value levels)) (member_by_shrinks (value levels) (value_shrinks levels)) member_sound 125 text one.0 one.1 one_is in
+          let (spells, fits) = members_listed levels one.0 inside listed in
+          (123 ∷ (inside ++ [ 125 ]), start 123 so (inside ++ [ 125 ]) one.1 (joined ∙ sym (append_assoc inside [ 125 ] one.1)) (second_is same),
+            subst (λ it. Spells it (123 ∷ (inside ++ [ 125 ])) × Fits (suc levels) it) (first_is same) ((inside, refl, spells), fits))
+      | inr no3 ↦ let is3 : n ≡ Some (it, rest) = sym (unless (object_by (value levels) text) n no3) ∙ is2 in elim (decide (eqb byte 110)) [
+        inl so ↦ literal 110 so [ 117, 108, 108 ] Null refl tt (sym (when N t so) ∙ is3)
+      | inr no4 ↦ let is4 : t ≡ Some (it, rest) = sym (unless N t no4) ∙ is3 in elim (decide (eqb byte 116)) [
+        inl so ↦ literal 116 so [ 114, 117, 101 ] (Boolean true) refl tt (sym (when T f so) ∙ is4)
+      | inr no5 ↦ let is5 : f ≡ Some (it, rest) = sym (unless T f no5) ∙ is4 in elim (decide (eqb byte 102)) [
+        inl so ↦ literal 102 so [ 97, 108, 115, 101 ] (Boolean false) refl tt (sym (when F D so) ∙ is5)
+      | inr no6 ↦
+          let (one, one_is, same) = bind (sym (unless F D no6) ∙ is5) in
+          let (_, back, whole, joined, reads) = number_front byte text one.0 one.1 one_is in
+          (one.0, ap (byte ∷◌) joined ∙ ap (◌++ one.1) (sym whole) ∙ ap (one.0 ++◌) (second_is same),
+            subst (λ it. Spells it one.0 × Fits (suc levels) it) (first_is same) ((refl, ap number (sym (append-nil one.0)) ∙ reads [] refl), tt))
+      ] ] ] ] ] ]
+    where
+      start : (first : ℕ) → eqb byte first ≡ true → (inside after : List ℕ) → text ≡ inside ++ after → after ≡ rest
+          → byte ∷ text ≡ (first ∷ inside) ++ rest
+      start first so inside after joined same = ap (λ byte. byte ∷ text) (is_byte byte first so) ∙ ap (first ∷◌) (joined ∙ ap (inside ++◌) same)
+      literal : (first : ℕ) → eqb byte first ≡ true → (word : List ℕ) (means : Json) → Spells means (first ∷ word) → Fits (suc levels) means
+          → (and_then (after_word word text) λ it. got means it) ≡ Some (it, rest)
+          → (body : List ℕ) × (byte ∷ text ≡ body ++ rest) × (Spells it body × Fits (suc levels) it)
+      literal first so word means spells fits is =
+          let (after, after_is, same) = bind is in
+          (first ∷ word, start first so word after (word_front word text after after_is) (second_is same),
+            subst (λ it. Spells it (first ∷ word) × Fits (suc levels) it) (first_is same) (spells, fits))
+
+value_sound : (levels : ℕ) → Sound (IsValue levels) (value levels)
+value_sound zero _ _ _ is = cc only is
+value_sound (suc levels) text it rest is =
+    let (body, joined, (spells, fits)) = body_sound levels (value_sound levels) (after_space text) it rest is in
+    let (front, text_is, holds) = led_from (Spells it) text body rest joined spells in
+    (front, text_is, (holds, fits))
+
+only_space_is : (one : Json) (text : List ℕ) (it : Json) → only_space one text ≡ Some it → (one ≡ it) × (text ≡ [])
+only_space_is _ [] _ is = (cc only is, refl)
+only_space_is _ (_ ∷ _) _ is = cc only is
+
+-- What is read is JSON of that value, with at most 64 levels.
+pub correct : (it : Json) (text : List ℕ) → parse text ≡ Some it → IsJson it text × Fits 64 it
+correct it text is =
+    let (one, one_is, more) = bind is in
+    let (front, joined, holds) = value_sound 64 text one.0 one.1 one_is in
+    let (same, ended) = only_space_is one.0 (after_space one.1) it more in
+    let (space, gap, blank) = space_front one.1 in
+    subst (λ it. IsJson it text × Fits 64 it) same
+      ((front, space, joined ∙ ap (front ++◌) (gap ∙ ap (space ++◌) ended ∙ append-nil space), holds.0, blank), holds.1)
+
+-- A text spells one value at most.
+pub one_value : (a b : Json) (text : List ℕ) → IsJson a text → IsJson b text → Fits 64 a → Fits 64 b → a ≡ b
+one_value a b text is_a is_b fits_a fits_b = cc only (complete a text is_a fits_a, complete b text is_b fits_b)

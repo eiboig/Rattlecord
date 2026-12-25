@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.json.crate.given use
     after_word-given, array-given, digits-given, object-given, same-given, skip_space-given, string-given
-from Rattle.json.specs use
+from Rattle.json.specs.Reading use
     after_digits, after_space, after_word as spec_after_word, front_digits, items, member, prepend, prepend_all, string as spec_string, value
 from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 
