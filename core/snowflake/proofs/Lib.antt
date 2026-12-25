@@ -1,0 +1,74 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Numbers.Decimal use last_digit, value_grows
+from Rattle.core.specs.Numbers.Decimal use AreDigits, digit, value_after
+from Rattle.snowflake.crate.needs use
+    parse-returns-goal, parse-returns-then-byte-gt57-goal, parse-returns-then-len-gt1-goal,
+    parse-returns-then-value-digit-goal, print-returns-goal
+from Rattle.snowflake.specs use Parses, written
+from Rattle.snowflake.specs.Lemmas.Facts use
+    accepts, refuses_empty, refuses_large, refuses_leading_zero, refuses_other_bytes
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub leading_zero : (text : List ℕ) (first : ℕ) → get_elem? text 0 ≡ Some first → first ≡ 48 → 1 < length text → Parses text None
+leading_zero [] _ is _ _ = cc only is
+leading_zero (_ ∷ []) _ _ _ long = omega only long
+leading_zero (byte ∷ next ∷ rest) first is nought _ =
+    let same : 48 ≡ byte = cc only (is, nought) in
+    subst (λ it. Parses (it ∷ next ∷ rest) None) same (refuses_leading_zero next rest)
+
+pub whole_text : (text : List ℕ) (first value : ℕ) → get_elem? text 0 ≡ Some first
+    → (first ≢ 48) ⊎ (length text ≤ 1) → AreDigits text → value_after 0 text ≡ value → value < 2 ^ 64
+    → Parses text (Some value)
+whole_text [] _ _ is _ _ _ _ = cc only is
+whole_text (byte ∷ rest) first value is (inl nonzero) digits same small =
+    accepts byte rest value small digits (inl (λ e. nonzero (cc only (is, e)))) same
+whole_text (byte ∷ []) _ value _ (inr _) digits same small = accepts byte [] value small digits (inr refl) same
+whole_text (_ ∷ _ ∷ _) _ _ _ (inr short) _ _ _ = absurd (omega only short)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, last_digit, refuses_empty)
+
+pub parse-returns-then-len-gt1 {𝓁} : parse-returns-then-len-gt1-goal {𝓁}
+parse-returns-then-len-gt1 known =
+    leading_zero _ _ known.element-text.is known.if-text-eq48.is grind_qf
+
+pub parse-returns-then-byte-gt57 {𝓁} : parse-returns-then-byte-gt57-goal {𝓁}
+parse-returns-then-byte-gt57 known =
+    let next : known.loop-byte.byte-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind in
+    refuses_other_bytes _ (λ digits.
+      let left = subst AreDigits next (known.loop-byte.invariant.1.0 digits) in
+      elim known.after-if-byte-lt48-2.branch [
+        inl way ↦ omega only (left.0, way.if-byte-lt48.is)
+      | inr way ↦ omega only (left.0, way.if-byte-gt57.is)
+      ])
+
+pub parse-returns-then-value-digit {𝓁} : parse-returns-then-value-digit-goal {𝓁}
+parse-returns-then-value-digit known =
+    let byte = known.in-Some.field-0.now in
+    let value = known.loop-byte.value in
+    let next : known.loop-byte.byte-iterator ≡ byte ∷ known.borrow-next.new = grind in
+    let whole : value_after 0 known.args.text.now ≡ value_after (value * 10 + (byte - digit 0)) known.borrow-next.new =
+      known.loop-byte.invariant.0 ∙ ap (value_after value) next in
+    let grown : value * 10 + (byte - digit 0) ≤ value_after (value * 10 + (byte - digit 0)) known.borrow-next.new =
+      value_grows (value * 10 + (byte - digit 0)) known.borrow-next.new in
+    refuses_large _ (omega only (whole, grown, known.if-value-digit.is, known.digit.is))
+
+pub parse-returns {𝓁} : parse-returns-goal {𝓁}
+parse-returns known =
+    let none_left : known.loop-byte.byte-iterator ≡ [] = grind in
+    let short : (known.element-text.value ≢ 48) ⊎ (length known.args.text.now ≤ 1) =
+      elim known.not-then-text-eq48.branch [
+        inl way ↦ inl way.if-text-eq48.is
+      | inr way ↦ inr (omega only (way.if-len-gt1.is, way.len-then-text-eq48.ensures.value))
+      ] in
+    whole_text _ _ _ known.element-text.is short
+      (known.loop-byte.invariant.1.1 (subst AreDigits (sym none_left) tt))
+      (known.loop-byte.invariant.0 ∙ ap (value_after known.loop-byte.value) none_left)
+      known.ranges-loop-byte.value

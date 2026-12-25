@@ -1,5 +1,7 @@
 -- What each step of the rate limiter may do. Times are in milliseconds.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.ratelimit.types use Bucket, Global
 from native.Bool use leb, ltb

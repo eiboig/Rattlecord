@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.permissions.crate.given use has_role-given, in_channel-given, in_server-given
+from Rattle.permissions.specs use allowed, denied, for_everyone, for_member, for_roles, with_roles
+use Rattle.permissions.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+abbrev pub in_server {𝓁} : in_server-given {𝓁, _}
+in_server = record {
+  loop-role = λ now. with_roles now.granted now.role-iterator ≡ with_roles now.everyone now.roles.now;
+}
+
+abbrev pub has_role {𝓁} : has_role-given {𝓁, _}
+has_role = record {
+  loop-role = λ now. specs.has_role now.role-iterator now.id ≡ specs.has_role now.roles.now now.id;
+}
+
+-- Each of the six sets so far, with what is left, is that set for the whole list.
+abbrev pub in_channel {𝓁} : in_channel-given {𝓁, _}
+in_channel = record {
+  loop-it = λ now.
+    (allowed (for_everyone now.server) now.everyone_allow now.it-iterator ≡ allowed (for_everyone now.server) 0 now.overwrites.now)
+    × (denied (for_everyone now.server) now.everyone_deny now.it-iterator ≡ denied (for_everyone now.server) 0 now.overwrites.now)
+    × (allowed (for_roles now.server now.roles.now) now.roles_allow now.it-iterator ≡ allowed (for_roles now.server now.roles.now) 0 now.overwrites.now)
+    × (denied (for_roles now.server now.roles.now) now.roles_deny now.it-iterator ≡ denied (for_roles now.server now.roles.now) 0 now.overwrites.now)
+    × (allowed (for_member now.member) now.member_allow now.it-iterator ≡ allowed (for_member now.member) 0 now.overwrites.now)
+    × (denied (for_member now.member) now.member_deny now.it-iterator ≡ denied (for_member now.member) 0 now.overwrites.now);
+}

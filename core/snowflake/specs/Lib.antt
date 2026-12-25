@@ -1,5 +1,7 @@
 -- What an ID's text and time are.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from RattleGenerated.Prelude use None, Option, Some

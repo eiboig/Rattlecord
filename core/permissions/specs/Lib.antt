@@ -1,6 +1,8 @@
 -- Discord's rules for permissions. A set of them is a number below 2 ^ 64, with a bit for each.
 -- https://docs.discord.com/developers/topics/permissions
 
+pub mod Lemmas
+
 from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌-◌, ◌^◌
 from Rattle.permissions.types use Overwrite, Role
 from native.Bool use eqb

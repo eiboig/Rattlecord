@@ -1,5 +1,7 @@
 -- What a frame's bytes are. An integer has its largest byte first.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.frame.types use Decoded, Frame, Incomplete, TooLarge
 from native.List use drop, length
@@ -21,9 +23,9 @@ stated_size _ = 0
 
 -- A frame is one only if its encoding is exactly what the buffer starts with, so nothing past the buffer is read.
 abbrev pub Decodes : List ℕ → Decoded → Type 0
-Decodes buffer (Frame it) =
-    length it.payload ≤ max_payload
-    × (it.taken ≡ 5 + length it.payload)
-    × (buffer ≡ encoded it.kind it.payload ++ drop it.taken buffer)
+Decodes buffer (Frame kind payload taken) =
+    length payload ≤ max_payload
+    × (taken ≡ 5 + length payload)
+    × (buffer ≡ encoded kind payload ++ drop taken buffer)
 Decodes buffer Incomplete = length buffer < 5 + stated_size buffer
 Decodes buffer TooLarge = 5 ≤ length buffer × max_payload < stated_size buffer

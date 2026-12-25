@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from Rattle.snowflake.crate.given use parse-given, print-given
+from RattleGenerated.Prelude use ℕ, ◌/◌, ◌↔◌, ◌≡◌
+
+-- What is left has the rest of the value, and all of the text is digits if what is left is.
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  loop-byte = λ now.
+    (value_after 0 now.text.now ≡ value_after now.value now.byte-iterator)
+    × (AreDigits now.text.now ↔ AreDigits now.byte-iterator);
+}
+
+abbrev pub print-size : ℕ → ℕ
+print-size id = id

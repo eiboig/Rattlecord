@@ -47,11 +47,11 @@ for lemmas in "$here"/../core/*/lemmas; do
     types=("Rattle.$crate.types" "$work/$crate-types")
   fi
   uses=("${integers[@]}" Rattle.core.specs "$work/core" "${types[@]}")
-  project "$work/$crate-specs" "${crate}_specs" "${uses[@]}"
-  project "$work/$crate-lemmas" "${crate}_lemmas" "${uses[@]}" "Rattle.$crate.specs" "$work/$crate-specs"
-  cp -r "$lemmas/../specs" "$work/$crate-specs/src"
-  cp -r "$lemmas" "$work/$crate-lemmas/src"
+  # The crate's rule has lemmas/ as specs/Lemmas/ too.
+  project "$work/$crate" "${crate}_specs" "${uses[@]}" "Rattle.$crate.specs" "$work/$crate"
+  cp -r "$lemmas/../specs" "$work/$crate/src"
+  cp -r "$lemmas" "$work/$crate/src/Lemmas"
   echo "$crate"
-  (cd "$work/$crate-lemmas" && "$antt" check ${NO_CACHE:+--no-cache} src 2>&1) | grep -E '^src/.*(admitted|error|Refused|Mismatch|Scope)|not in scope' || { echo "error: $crate failed" >&2; exit 1; }
-  (cd "$work/$crate-lemmas" && "$antt" check src > /dev/null 2>&1)
+  (cd "$work/$crate" && "$antt" check ${NO_CACHE:+--no-cache} src 2>&1) | grep -E '^src/.*(admitted|error|Refused|Mismatch|Scope)|not in scope' || { echo "error: $crate failed" >&2; exit 1; }
+  (cd "$work/$crate" && "$antt" check src > /dev/null 2>&1)
 done

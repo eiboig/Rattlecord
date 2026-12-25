@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.frame.specs use Decodes, encoded, max_payload, size_bytes, stated_size
-from Rattle.frame.types use Frame, Frame-Fields, Incomplete, TooLarge
+from Rattle.frame.types use Frame, Incomplete, TooLarge
 from native.List use drop, length, length-append
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -39,15 +39,15 @@ same_front (p ∷ a) (q ∷ b) x y sizes same =
     cc only (heads, same_front a b x y (omega only sizes) tails)
 
 -- The frame that a decoder gives is the one that was sent.
-pub is_same_frame : (kind : ℕ) (payload rest : List ℕ) (it : Frame-Fields)
+pub is_same_frame : (kind : ℕ) (payload rest : List ℕ) (kind' : ℕ) (payload' : List ℕ) (taken : ℕ)
     → length payload ≤ max_payload
-    → Decodes (encoded kind payload ++ rest) (Frame it)
-    → (it.kind ≡ kind) × (it.payload ≡ payload)
-is_same_frame kind payload rest it small (fits, _, same) =
-    let after : List ℕ = drop it.taken (encoded kind payload ++ rest) in
-    let sizes : length payload ≡ length it.payload =
-      sym (size_is_read kind payload rest small) ∙ ap stated_size same ∙ size_is_read it.kind it.payload after fits in
-    let tails : kind ∷ (payload ++ rest) ≡ it.kind ∷ (it.payload ++ after) = ap (drop 4) same in
-    let kinds : it.kind ≡ kind = cc only tails in
-    let payloads : payload ++ rest ≡ it.payload ++ after = cc only tails in
-    (kinds, sym (same_front payload it.payload rest after sizes payloads))
+    → Decodes (encoded kind payload ++ rest) (Frame kind' payload' taken)
+    → (kind' ≡ kind) × (payload' ≡ payload)
+is_same_frame kind payload rest kind' payload' taken small (fits, _, same) =
+    let after : List ℕ = drop taken (encoded kind payload ++ rest) in
+    let sizes : length payload ≡ length payload' =
+      sym (size_is_read kind payload rest small) ∙ ap stated_size same ∙ size_is_read kind' payload' after fits in
+    let tails : kind ∷ (payload ++ rest) ≡ kind' ∷ (payload' ++ after) = ap (drop 4) same in
+    let kinds : kind' ≡ kind = cc only tails in
+    let payloads : payload ++ rest ≡ payload' ++ after = cc only tails in
+    (kinds, sym (same_front payload payload' rest after sizes payloads))

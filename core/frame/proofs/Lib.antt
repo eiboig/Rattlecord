@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.frame.crate.needs use decode-returns-goal
+from Rattle.frame.specs use Decodes, max_payload, size_bytes
+from Rattle.frame.types use Frame
+from RattleGenerated.Prelude use
+    List, Some, [], drop, length, refl, take, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, length-take_of_le, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Four bytes are those of the size that they state.
+pub same_bytes : (a b c d size : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
+    → size ≡ a * 16777216 + b * 65536 + c * 256 + d
+    → size_bytes size ≡ [ a, b, c, d ]
+same_bytes a b c d size la lb lc ld is =
+    let pa : size / 16777216 % 256 ≡ a = omega in
+    let pb : size / 65536 % 256 ≡ b = omega in
+    let pc : size / 256 % 256 ≡ c = omega in
+    let pd : size % 256 ≡ d = omega in
+    cc only (pa, pb, pc, pd)
+
+pub is_frame : (buffer : List ℕ) (a b c d kind size : ℕ)
+    → get_elem? buffer 0 ≡ Some a → get_elem? buffer 1 ≡ Some b → get_elem? buffer 2 ≡ Some c
+    → get_elem? buffer 3 ≡ Some d → get_elem? buffer 4 ≡ Some kind
+    → a < 256 → b < 256 → c < 256 → d < 256
+    → size ≡ a * 16777216 + b * 65536 + c * 256 + d
+    → size ≤ max_payload → size ≤ length buffer - 5
+    → Decodes buffer (Frame kind (take size (drop 5 buffer)) (5 + size))
+is_frame [] _ _ _ _ _ _ ia _ _ _ _ _ _ _ _ _ _ _ = cc only ia
+is_frame (_ ∷ []) _ _ _ _ _ _ _ ib _ _ _ _ _ _ _ _ _ _ = cc only ib
+is_frame (_ ∷ _ ∷ []) _ _ _ _ _ _ _ _ ic _ _ _ _ _ _ _ _ _ = cc only ic
+is_frame (_ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ _ id _ _ _ _ _ _ _ _ = cc only id
+is_frame (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ _ _ ik _ _ _ _ _ _ _ = cc only ik
+is_frame (p ∷ q ∷ r ∷ s ∷ t ∷ rest) a b c d kind size ia ib ic id ik la lb lc ld is small fits =
+    let front : (p ∷ q ∷ r ∷ s ∷ t ∷ rest) ≡ [ a, b, c, d, kind ] ++ rest = cc only (ia, ib, ic, id, ik) in
+    let long : length (take size rest) ≡ size = length-take_of_le size rest (omega only fits) in
+    let bytes : size_bytes (length (take size rest)) ≡ [ a, b, c, d ] = ap size_bytes long ∙ same_bytes a b c d size la lb lc ld is in
+    let after : drop (5 + size) (p ∷ q ∷ r ∷ s ∷ t ∷ rest) ≡ drop size rest =
+      ap (λ n. drop n (p ∷ q ∷ r ∷ s ∷ t ∷ rest)) (let n : 5 + size ≡ suc (suc (suc (suc (suc size)))) = omega in n) in
+    let parts : take size rest ++ drop size rest ≡ rest = take-append-drop size rest in
+    (omega only (long, small), ap (5 +◌) (sym long), front ∙ grind only (bytes, after, parts, append_assoc))
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub decode-returns {𝓁} : decode-returns-goal {𝓁}
+decode-returns known =
+    let all : known.loop-byte.payload ≡ take known.size.result (drop 5 known.args.buffer.now) =
+      let none_left : known.loop-byte.byte-iterator ≡ [] = grind in
+      sym (append-nil known.loop-byte.payload) ∙ ap (known.loop-byte.payload ++◌) (sym none_left) ∙ known.loop-byte.invariant in
+    subst (λ it. Decodes known.args.buffer.now (Frame known.element-buffer-5.value it (5 + known.size.result))) (sym all)
+      (is_frame known.args.buffer.now _ _ _ _ _ known.size.result
+        known.element-buffer.is known.element-buffer-2.is known.element-buffer-3.is known.element-buffer-4.is known.element-buffer-5.is
+        known.ranges-buffer.value known.ranges-buffer-2.value known.ranges-buffer-3.value known.ranges-buffer-4.value
+        known.size.is known.if-size-gt16777216.is (omega only (known.if-len-size.is, known.len-2.ensures.value)))
