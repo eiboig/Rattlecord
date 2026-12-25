@@ -1,0 +1,20 @@
+-- What an ID's text and time are.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from RattleGenerated.Prelude use None, Option, Some
+from std.List use List
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- The decimal digits of a number, in ASCII, with no leading zero.
+abbrev pub written : ℕ → List ℕ
+written = of_natural
+
+-- `Some n` is right only for the text of `n`, and `None` only for a text that no 64-bit number has.
+abbrev pub Parses : List ℕ → Option ℕ → Type 0
+Parses text (Some n) = n < 2 ^ 64 × (text ≡ written n)
+Parses text None = (n : ℕ) → n < 2 ^ 64 → text ≢ written n
+
+abbrev pub created_at : ℕ → ℕ
+created_at id = id / 2 ^ 22 + 1420070400000

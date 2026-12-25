@@ -1,0 +1,34 @@
+[package]
+name = "rattlecord-edge"
+version = "0.1.0"
+edition = "2024"
+description = "The network side of Rattlecord: it moves bytes between Discord and a proven Rattle core"
+publish = false
+
+[dependencies]
+anyhow = "1"
+futures-util = { version = "0.3", default-features = false }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+twilight-gateway = { version = "0.18", default-features = false, features = ["rustls-webpki-roots", "twilight-http", "zlib"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+tokio = { version = "1", features = ["net"] }
+tokio-websockets = { version = "0.13", features = ["server"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Stands in for a Rattle core in the edge's own tests.
+[[bin]]
+name = "stub-core"
+path = "tests/support/stub_core.rs"
+test = false

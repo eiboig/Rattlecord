@@ -1,0 +1,11 @@
+"""Rattlecord: a Discord library with a proven Rattle core and a small Rust edge."""
+
+module(name = "rattlecord")
+
+bazel_dep(name = "rattle")
+
+# scripts/toolchain.sh checks the pinned commit out here.
+local_path_override(
+    module_name = "rattle",
+    path = "../toolchain/rattle/rattle",
+)
