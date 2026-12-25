@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.json.crate.given use
+    array-given, digits-given, literal-given, object-given, same-given, skip_space-given, string-given
+from RattleGenerated.Prelude use length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+abbrev pub skip_space {𝓁} : skip_space-given {𝓁, _}
+skip_space = record {
+  loop-at = λ now. now.start ≤ now.at × (now.start ≤ length now.text.now → now.at ≤ length now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub literal {𝓁} : literal-given {𝓁, _}
+literal = record {
+  loop-i = λ now. now.i ≤ length now.word.now × now.at + now.i ≤ length now.text.now;
+}
+
+abbrev pub array {𝓁} : array-given {𝓁, _}
+array = record {
+  loop-text = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
+}
+
+abbrev pub object {𝓁} : object-given {𝓁, _}
+object = record {
+  loop-text = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
+}
+
+abbrev pub digits {𝓁} : digits-given {𝓁, _}
+digits = record {
+  loop-at = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub string {𝓁} : string-given {𝓁, _}
+string = record {
+  loop-byte = λ now. now.start < now.at × now.at ≤ length now.text.now;
+  loop-byte-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub same {𝓁} : same-given {𝓁, _}
+same = record {
+  loop-i = λ now. now.i ≤ length now.a.now;
+  loop-i-measure = λ now. length now.a - now.i;
+}
