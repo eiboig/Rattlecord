@@ -4,6 +4,7 @@
 
 #![targets("x86_64-linux")]
 
+use events::{Event, Kind};
 use frame::Decoded;
 use json::Json;
 use permissions::{Overwrite, Role};
@@ -85,6 +86,67 @@ fn mix_json(hash: u64, json: &Json) -> u64 {
     }
 }
 
+fn mix_id(hash: u64, id: u64) -> u64 {
+    let mut hash = hash;
+    for byte in id.to_be_bytes() {
+        hash = mix(hash, byte);
+    }
+    hash
+}
+
+/// An ID that may be missing. No ID is 0.
+fn mix_some_id(hash: u64, id: &Option<u64>) -> u64 {
+    match id {
+        Some(id) => mix_id(hash, *id),
+        None => mix_id(hash, 0),
+    }
+}
+
+fn mix_some_text(hash: u64, text: &Option<Vec<u8>>) -> u64 {
+    match text {
+        Some(text) => mix_text(hash, b'+', text),
+        None => mix(hash, b'-'),
+    }
+}
+
+/// The first number is the event's kind, and 0 for `Other`. The second is a hash of its fields.
+fn event(payload: &[u8]) -> (u64, u64) {
+    let size = number(payload, 0) as usize;
+    if payload.len() < 8 || size > payload.len() - 8 {
+        return (0, 0);
+    }
+    let rest = &payload[8..];
+    let Some(json) = json::parse(&rest[size..]) else {
+        return (0, 1);
+    };
+    let start = 14_695_981_039_346_656_037;
+    match events::read(&rest[..size], &json) {
+        Event::Ready(it) => {
+            let hash = mix_id(mix_id(start, it.user), it.application);
+            (1, mix_text(mix_text(hash, b'"', &it.session), b'"', &it.resume_url))
+        }
+        Event::GuildCreate(it) => (2, mix_text(mix_id(mix_id(start, it.id), it.owner), b'"', &it.name)),
+        Event::MessageCreate(it) => {
+            let hash = mix_id(mix_some_id(mix_id(mix_id(start, it.id), it.channel), &it.guild), it.author);
+            (3, mix_text(mix(hash, if it.is_bot { b't' } else { b'f' }), b'"', &it.content))
+        }
+        Event::InteractionCreate(it) => {
+            let kind = match it.kind {
+                Kind::Command => 2,
+                Kind::Component => 3,
+                Kind::Autocomplete => 4,
+                Kind::Form => 5,
+                Kind::Other => 0,
+            };
+            let hash = mix_id(mix_id(mix(start, kind), it.id), it.application);
+            let hash = mix_id(mix_text(hash, b'"', &it.token), it.user);
+            let hash = mix_some_id(mix_some_id(hash, &it.guild), &it.channel);
+            (4, mix_some_text(mix_some_text(hash, &it.command), &it.component))
+        }
+        Event::Other => (0, 2),
+    }
+}
+
 fn answer(out: &mut Vec<u8>, kind: u8, payload: &[u8]) {
     let (a, b) = match kind {
         // An ID's text. The first number says whether it is one.
@@ -114,6 +176,8 @@ fn answer(out: &mut Vec<u8>, kind: u8, payload: &[u8]) {
                 None => (0, 0),
             }
         }
+        // An event: how long its name is, its name, and its data.
+        5 => event(payload),
         _ => channel_permissions(payload),
     };
     out.extend_from_slice(&a.to_be_bytes());

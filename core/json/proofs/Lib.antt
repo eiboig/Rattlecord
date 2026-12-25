@@ -2,8 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.json.crate.needs use array-loop-byte-preserved-goal, object-loop-byte-preserved-goal, string-loop-byte-preserved-goal
+from Rattle.json.crate.needs use array-loop-byte-preserved-goal, get-loop-rest-init-goal, object-loop-byte-preserved-goal, string-loop-byte-preserved-goal
+from Rattle.json.specs.Access use field, first_named
 from Rattle.json.specs.Reading use items, member, piece, prepend, prepend_all, string, value
+from Rattle.json.types use Member-list-view-back
 from Rattle.json.specs.Lemmas.Facts use gives_is, items_turn, member_by_shrinks, moves_is, string_turn, value_shrinks
 from RattleGenerated.Prelude use Some, eqb, false, refl, ℕ, ◌≡◌, ◌≢◌
 from native.List use get_elem?-eq-none
@@ -56,3 +58,10 @@ object-loop-byte-preserved known =
     ∙ items_turn read (member_by_shrinks (value known.args.depth) (value_shrinks known.args.depth)) 125 known.loop-byte.members it.0 rest it.1.now after byte next
       (sym known.skip_space-2.ensures.value ∙ starts) (differs byte 125 known.if-byte-eq125-2.is) known.if-byte-ne44.is
     ∙ known.loop-byte.invariant
+
+pub get-loop-rest-init {𝓁} : get-loop-rest-init-goal {𝓁}
+get-loop-rest-init known =
+    let name = known.args.name.now in
+    let members = known.in-Object.field-0 in
+    ap (first_named name) known.deref-rest.ensures.value
+    ∙ sym (ap (field name) known.in-Object.is ∙ ap (first_named name) (Member-list-view-back members))

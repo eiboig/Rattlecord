@@ -2,7 +2,9 @@
 -- and `lemmas/Exact.antt` proves that this reads exactly the texts of the grammar.
 
 pub mod Reading
+pub mod Access
 pub mod Grammar
 pub mod Lemmas
 
 pub from Reading use *
+pub from Access use *

@@ -1,0 +1,101 @@
+-- Where in Discord's JSON each field of an event stands.
+
+pub mod Names
+
+from Names use *
+from Prim.Native.Nat use ℕ
+from Rattle.events.types use Autocomplete, Command, Component, Event, Form, Guild, GuildCreate, Interaction, InteractionCreate, Kind, Message, MessageCreate, Other, Ready, Ready-Type
+from Rattle.json.specs use and_then, field, same, text_of
+from Rattle.json.types use Bool as Boolean, Json, Number
+from Rattle.snowflake.specs use Parses
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- Values
+
+abbrev pub within : (outer name : List ℕ) → Json → Option Json
+within outer name json = and_then (field outer json) (field name)
+
+abbrev pub text : (name : List ℕ) → Json → Option (List ℕ)
+text name json = and_then (field name json) text_of
+
+abbrev pub inner_text : (outer name : List ℕ) → Json → Option (List ℕ)
+inner_text outer name json = and_then (field outer json) (text name)
+
+abbrev pub IdOf : Option (List ℕ) → Option ℕ → Type 0
+IdOf None result = result ≡ None
+IdOf (Some text) result = Parses text result
+
+-- The ID that a value spells, and `None` if there is no value or it isn't an ID.
+abbrev pub IdAt : Option Json → Option ℕ → Type 0
+IdAt json result = IdOf (and_then json text_of) result
+
+abbrev pub HasId : (name : List ℕ) → Json → Option ℕ → Type 0
+HasId name json result = IdAt (field name json) result
+
+abbrev is_yes : Option Json → Bool
+is_yes (Some (Boolean it)) = it
+is_yes _ = false
+
+abbrev pub is_true : (name : List ℕ) → Json → Bool
+is_true name json = is_yes (field name json)
+
+-- ---- Events: what each field is, and `None` only if one that is needed is missing
+
+abbrev pub IsReady : Json → Option Ready-Type → Type 0
+IsReady json (Some it) =
+    IdAt (within n_user n_id json) (Some it.user) × IdAt (within n_application n_id json) (Some it.application)
+    × (text n_session_id json ≡ Some it.session) × (text n_resume_gateway_url json ≡ Some it.resume_url)
+IsReady json None =
+    IdAt (within n_user n_id json) None ⊎ (IdAt (within n_application n_id json) None
+    ⊎ ((text n_session_id json ≡ None) ⊎ (text n_resume_gateway_url json ≡ None)))
+
+abbrev pub IsGuild : Json → Option Guild → Type 0
+IsGuild json (Some it) = HasId n_id json (Some it.id) × HasId n_owner_id json (Some it.owner) × (text n_name json ≡ Some it.name)
+IsGuild json None = HasId n_id json None ⊎ (HasId n_owner_id json None ⊎ (text n_name json ≡ None))
+
+abbrev pub IsMessage : Json → Option Message → Type 0
+IsMessage json (Some it) =
+    HasId n_id json (Some it.id) × HasId n_channel_id json (Some it.channel) × HasId n_guild_id json it.guild
+    × IdAt (within n_author n_id json) (Some it.author) × (is_yes (within n_author n_bot json) ≡ it.is_bot)
+    × (text n_content json ≡ Some it.content)
+IsMessage json None =
+    HasId n_id json None ⊎ (HasId n_channel_id json None ⊎ (IdAt (within n_author n_id json) None ⊎ (text n_content json ≡ None)))
+
+abbrev or_else : Option Json → Option Json → Option Json
+or_else None other = other
+or_else it _ = it
+
+-- Who used an interaction: `user` in a direct message, and `member.user` in a server.
+abbrev pub user : Json → Option Json
+user json = and_then (or_else (field n_user json) (within n_member n_user json)) (field n_id)
+
+abbrev kind_of : Option Json → Kind
+kind_of (Some (Number it)) =
+    cond (same it [ 50 ]) Command (cond (same it [ 51 ]) Component (cond (same it [ 52 ]) Autocomplete (cond (same it [ 53 ]) Form Kind.Other)))
+kind_of _ = Kind.Other
+
+abbrev pub kind : Json → Kind
+kind json = kind_of (field n_type json)
+
+abbrev pub IsInteraction : Json → Option Interaction → Type 0
+IsInteraction json (Some it) =
+    HasId n_id json (Some it.id) × (it.kind ≡ kind json) × HasId n_application_id json (Some it.application)
+    × (text n_token json ≡ Some it.token) × IdAt (user json) (Some it.user) × HasId n_guild_id json it.guild
+    × HasId n_channel_id json it.channel × (it.command ≡ inner_text n_data n_name json)
+    × (it.component ≡ inner_text n_data n_custom_id json)
+IsInteraction json None =
+    HasId n_id json None ⊎ (HasId n_application_id json None ⊎ ((text n_token json ≡ None) ⊎ IdAt (user json) None))
+
+-- An event is typed only under its own name, and `Other` only if the name is another or a field is missing.
+abbrev pub Reads : (name : List ℕ) → Json → Event → Type 0
+Reads name json (Event.Ready it) = (same name n_READY ≡ true) × IsReady json (Some it)
+Reads name json (GuildCreate it) = (same name n_GUILD_CREATE ≡ true) × IsGuild json (Some it)
+Reads name json (MessageCreate it) = (same name n_MESSAGE_CREATE ≡ true) × IsMessage json (Some it)
+Reads name json (InteractionCreate it) = (same name n_INTERACTION_CREATE ≡ true) × IsInteraction json (Some it)
+Reads name json Event.Other =
+    ((same name n_READY ≡ false) ⊎ IsReady json None) × ((same name n_GUILD_CREATE ≡ false) ⊎ IsGuild json None)
+    × ((same name n_MESSAGE_CREATE ≡ false) ⊎ IsMessage json None) × ((same name n_INTERACTION_CREATE ≡ false) ⊎ IsInteraction json None)

@@ -2,8 +2,8 @@
 
 #![targets("x86_64-linux")]
 
+use events::Event;
 use frame::Decoded;
-use json::Json;
 use ratelimit::{Bucket, Global};
 use std::io::{self, Errno};
 
@@ -68,17 +68,17 @@ fn push_field(out: &mut Vec<u8>, bytes: &[u8]) {
 fn pinged(payload: &[u8]) -> Option<u64> {
     let name_size = number(payload, 8, 4) as usize;
     let after_name = from(payload, 12);
-    if name_size > after_name.len() || &after_name[..name_size] != b"MESSAGE_CREATE" {
+    if name_size > after_name.len() {
         return None;
     }
-    let event = json::parse(&after_name[name_size..])?;
-    if let Some(Json::Bool(true)) = json::get(json::get(&event, b"author")?, b"bot") {
+    let data = json::parse(&after_name[name_size..])?;
+    let Event::MessageCreate(message) = events::read(&after_name[..name_size], &data) else {
+        return None;
+    };
+    if message.is_bot || !json::same(&message.content, b"!ping") {
         return None;
     }
-    if json::text(json::get(&event, b"content")?)? != b"!ping" {
-        return None;
-    }
-    snowflake::parse(json::text(json::get(&event, b"channel_id")?)?)
+    Some(message.channel)
 }
 
 fn request(channel: u64) -> Vec<u8> {

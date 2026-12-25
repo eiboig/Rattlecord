@@ -429,34 +429,46 @@ fn string(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
     }
 }
 
-fn same(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
+/// Whether two texts are the same.
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut left = a;
+    let mut right = b;
+    while let Some((x, after)) = first(left) {
+        let Some((y, others)) = first(right) else {
+            return false;
+        };
+        if x != y {
             return false;
         }
-        i += 1;
+        left = after;
+        right = others;
     }
-    true
+    right.len() == 0
 }
 
-/// A member of an object. It is `None` for any other value.
-pub fn get<'a>(json: &'a Json, name: &[u8]) -> Option<&'a Json> {
+/// A member of an object, the first if its name comes twice. It is `None` for any other value.
+pub fn get<'a>(json: &'a Json, name: &[u8]) -> Option<&'a Json>
+    ensures { specs.Finds (specs.field name.now json.now) result }
+{
     let Json::Object(members) = json else {
         return None;
     };
-    for member in members {
-        if same(&member.name, name) {
-            return Some(&member.value);
+    let mut rest: &[Member] = members;
+    while rest.len() > 0 {
+        if same(&rest[0].name, name) {
+            return Some(&rest[0].value);
         }
+        rest = &rest[1..];
     }
     None
 }
 
-pub fn text<'a>(json: &'a Json) -> Option<&'a [u8]> {
+/// The text of a string, and `None` for any other value.
+pub fn text<'a>(json: &'a Json) -> Option<&'a [u8]>
+    ensures { specs.Finds (specs.text_of json.now) result }
+{
     if let Json::Text(it) = json { Some(it) } else { None }
 }
 

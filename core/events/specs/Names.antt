@@ -1,0 +1,92 @@
+-- The names that Discord uses, in ASCII.
+
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌
+
+-- "user"
+abbrev pub n_user : List ℕ
+n_user = [ 117, 115, 101, 114 ]
+
+-- "id"
+abbrev pub n_id : List ℕ
+n_id = [ 105, 100 ]
+
+-- "application"
+abbrev pub n_application : List ℕ
+n_application = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110 ]
+
+-- "session_id"
+abbrev pub n_session_id : List ℕ
+n_session_id = [ 115, 101, 115, 115, 105, 111, 110, 95, 105, 100 ]
+
+-- "resume_gateway_url"
+abbrev pub n_resume_gateway_url : List ℕ
+n_resume_gateway_url = [ 114, 101, 115, 117, 109, 101, 95, 103, 97, 116, 101, 119, 97, 121, 95, 117, 114, 108 ]
+
+-- "owner_id"
+abbrev pub n_owner_id : List ℕ
+n_owner_id = [ 111, 119, 110, 101, 114, 95, 105, 100 ]
+
+-- "name"
+abbrev pub n_name : List ℕ
+n_name = [ 110, 97, 109, 101 ]
+
+-- "author"
+abbrev pub n_author : List ℕ
+n_author = [ 97, 117, 116, 104, 111, 114 ]
+
+-- "channel_id"
+abbrev pub n_channel_id : List ℕ
+n_channel_id = [ 99, 104, 97, 110, 110, 101, 108, 95, 105, 100 ]
+
+-- "guild_id"
+abbrev pub n_guild_id : List ℕ
+n_guild_id = [ 103, 117, 105, 108, 100, 95, 105, 100 ]
+
+-- "content"
+abbrev pub n_content : List ℕ
+n_content = [ 99, 111, 110, 116, 101, 110, 116 ]
+
+-- "bot"
+abbrev pub n_bot : List ℕ
+n_bot = [ 98, 111, 116 ]
+
+-- "type"
+abbrev pub n_type : List ℕ
+n_type = [ 116, 121, 112, 101 ]
+
+-- "member"
+abbrev pub n_member : List ℕ
+n_member = [ 109, 101, 109, 98, 101, 114 ]
+
+-- "token"
+abbrev pub n_token : List ℕ
+n_token = [ 116, 111, 107, 101, 110 ]
+
+-- "application_id"
+abbrev pub n_application_id : List ℕ
+n_application_id = [ 97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 95, 105, 100 ]
+
+-- "data"
+abbrev pub n_data : List ℕ
+n_data = [ 100, 97, 116, 97 ]
+
+-- "custom_id"
+abbrev pub n_custom_id : List ℕ
+n_custom_id = [ 99, 117, 115, 116, 111, 109, 95, 105, 100 ]
+
+-- "READY"
+abbrev pub n_READY : List ℕ
+n_READY = [ 82, 69, 65, 68, 89 ]
+
+-- "GUILD_CREATE"
+abbrev pub n_GUILD_CREATE : List ℕ
+n_GUILD_CREATE = [ 71, 85, 73, 76, 68, 95, 67, 82, 69, 65, 84, 69 ]
+
+-- "MESSAGE_CREATE"
+abbrev pub n_MESSAGE_CREATE : List ℕ
+n_MESSAGE_CREATE = [ 77, 69, 83, 83, 65, 71, 69, 95, 67, 82, 69, 65, 84, 69 ]
+
+-- "INTERACTION_CREATE"
+abbrev pub n_INTERACTION_CREATE : List ℕ
+n_INTERACTION_CREATE = [ 73, 78, 84, 69, 82, 65, 67, 84, 73, 79, 78, 95, 67, 82, 69, 65, 84, 69 ]

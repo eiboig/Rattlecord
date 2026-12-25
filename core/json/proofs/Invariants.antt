@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.json.crate.given use
-    after_word-given, array-given, digits-given, object-given, same-given, skip_space-given, string-given
+    after_word-given, array-given, digits-given, get-given, object-given, same-given, skip_space-given, string-given
+from Rattle.json.specs.Access use field, first_named, same as spec_same
 from Rattle.json.specs.Reading use
     after_digits, after_space, after_word as spec_after_word, front_digits, items, member, prepend, prepend_all, string as spec_string, value
 from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
@@ -50,6 +51,12 @@ string = record {
 
 abbrev pub same {𝓁} : same-given {𝓁, _}
 same = record {
-  loop-i = λ now. now.i ≤ length now.a.now;
-  loop-i-measure = λ now. length now.a - now.i;
+  loop-left = λ now. spec_same now.left.now now.right.now ≡ spec_same now.a.now now.b.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub get {𝓁} : get-given {𝓁, _}
+get = record {
+  loop-rest = λ now. first_named now.name.now now.rest.now ≡ field now.name.now now.json.now;
+  loop-rest-measure = λ now. length now.rest;
 }

@@ -25,6 +25,7 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 | Rate limits | each step does what the specification says | at most 50 requests start in any one second. There is no theorem yet for a whole window of one bucket | only in the ping bot |
 | Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
 | JSON | `parse` computes exactly what the specification says, and never panics. **Not** that it always ends, nor anything about what `write_text` writes | `parse` takes exactly the texts of [the grammar](core/json/specs/Grammar.antt) with at most 64 levels, and gives the value that they spell. A number's and a string's own characters are defined by the reader's rules, not by separate ones | matches `serde_json` |
+| Typed events | `READY`, `GUILD_CREATE`, `MESSAGE_CREATE` and `INTERACTION_CREATE`: each field is the one at its place in the JSON, and an event stays raw only if its name is another or a needed field is missing | none | matches Twilight, on events in the documented shapes |
 | `examples/ping_bot` | no overflow and no index out of bounds, on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
 | Edge | nothing, since it is Rust | | against a stand-in for Discord |
 
@@ -50,7 +51,7 @@ DISCORD_TOKEN=... cargo run --release --bin rattlecord-edge -- ../bazel-bin/exam
 
 The ping bot needs the Message Content intent, which you turn on in Discord's developer portal.
 
-`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight), and its JSON reader with `serde_json`, on tens of thousands of random cases, once the probe is built.
+`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight), and its JSON reader with `serde_json`, once the probe is built. Most tests use tens of thousands of random cases, and those of the typed events a few written ones.
 
 ```sh
 cd oracle && RATTLECORD_PROBE=$PWD/../bazel-bin/oracle/probe/probe cargo test

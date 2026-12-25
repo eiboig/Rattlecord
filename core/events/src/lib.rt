@@ -1,0 +1,218 @@
+//! Discord's gateway events as types. Those that aren't here, or lack a field that they need, stay as they came.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use json::Json;
+
+/// The bot has connected.
+#[derive(Drop)]
+pub struct Ready {
+    /// The bot's own ID.
+    pub user: u64,
+    pub application: u64,
+    pub session: Vec<u8>,
+    pub resume_url: Vec<u8>,
+}
+
+/// A server that the bot is in.
+#[derive(Drop)]
+pub struct Guild {
+    pub id: u64,
+    pub owner: u64,
+    pub name: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Message {
+    pub id: u64,
+    pub channel: u64,
+    /// `None` in a direct message.
+    pub guild: Option<u64>,
+    pub author: u64,
+    pub is_bot: bool,
+    /// Empty without the Message Content intent, unless the message is to the bot.
+    pub content: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub enum Kind {
+    Command,
+    /// A button or a menu.
+    Component,
+    /// A command that is still being typed, and wants suggestions.
+    Autocomplete,
+    Form,
+    Other,
+}
+
+/// Someone used a command, a button, a menu or a form.
+#[derive(Drop)]
+pub struct Interaction {
+    pub id: u64,
+    pub kind: Kind,
+    pub application: u64,
+    /// What an answer has to carry. It works for 15 minutes, so don't log it.
+    pub token: Vec<u8>,
+    pub user: u64,
+    pub guild: Option<u64>,
+    pub channel: Option<u64>,
+    /// The command's name.
+    pub command: Option<Vec<u8>>,
+    /// The ID that the bot gave to the button, menu or form.
+    pub component: Option<Vec<u8>>,
+}
+
+#[derive(Drop)]
+pub enum Event {
+    Ready(Ready),
+    GuildCreate(Guild),
+    MessageCreate(Message),
+    InteractionCreate(Interaction),
+    Other,
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ bytes.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// The text of a member.
+fn text(json: &Json, name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.text name.now json.now }
+{
+    Some(copy(json::text(json::get(json, name)?)?))
+}
+
+/// The ID in a member.
+fn id(json: &Json, name: &[u8]) -> Option<u64>
+    ensures { specs.HasId name.now json.now result }
+{
+    snowflake::parse(json::text(json::get(json, name)?)?)
+}
+
+/// Whether a member is `true`.
+fn is_true(json: &Json, name: &[u8]) -> bool
+    ensures { result ≡ specs.is_true name.now json.now }
+{
+    if let Some(Json::Bool(true)) = json::get(json, name) { true } else { false }
+}
+
+fn ready(json: &Json) -> Option<Ready>
+    ensures { specs.IsReady json.now result }
+{
+    Some(Ready {
+        user: id(json::get(json, b"user")?, b"id")?,
+        application: id(json::get(json, b"application")?, b"id")?,
+        session: text(json, b"session_id")?,
+        resume_url: text(json, b"resume_gateway_url")?,
+    })
+}
+
+fn guild(json: &Json) -> Option<Guild>
+    ensures { specs.IsGuild json.now result }
+{
+    Some(Guild { id: id(json, b"id")?, owner: id(json, b"owner_id")?, name: text(json, b"name")? })
+}
+
+fn message(json: &Json) -> Option<Message>
+    ensures { specs.IsMessage json.now result }
+{
+    let author = json::get(json, b"author")?;
+    Some(Message {
+        id: id(json, b"id")?,
+        channel: id(json, b"channel_id")?,
+        guild: id(json, b"guild_id"),
+        author: id(author, b"id")?,
+        is_bot: is_true(author, b"bot"),
+        content: text(json, b"content")?,
+    })
+}
+
+fn kind(json: &Json) -> Kind
+    ensures { result ≡ specs.kind json.now }
+{
+    let Some(Json::Number(it)) = json::get(json, b"type") else {
+        return Kind::Other;
+    };
+    if json::same(it, b"2") {
+        return Kind::Command;
+    }
+    if json::same(it, b"3") {
+        return Kind::Component;
+    }
+    if json::same(it, b"4") {
+        return Kind::Autocomplete;
+    }
+    if json::same(it, b"5") {
+        return Kind::Form;
+    }
+    Kind::Other
+}
+
+/// Who used it. A server gives a member, which holds the user.
+fn user(json: &Json) -> Option<u64>
+    ensures { specs.IdAt (specs.user json.now) result }
+{
+    if let Some(user) = json::get(json, b"user") {
+        return id(user, b"id");
+    }
+    id(json::get(json::get(json, b"member")?, b"user")?, b"id")
+}
+
+/// The text of a member of a member.
+fn inner_text(json: &Json, outer: &[u8], name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.inner_text outer.now name.now json.now }
+{
+    text(json::get(json, outer)?, name)
+}
+
+fn interaction(json: &Json) -> Option<Interaction>
+    ensures { specs.IsInteraction json.now result }
+{
+    Some(Interaction {
+        id: id(json, b"id")?,
+        kind: kind(json),
+        application: id(json, b"application_id")?,
+        token: text(json, b"token")?,
+        user: user(json)?,
+        guild: id(json, b"guild_id"),
+        channel: id(json, b"channel_id"),
+        command: inner_text(json, b"data", b"name"),
+        component: inner_text(json, b"data", b"custom_id"),
+    })
+}
+
+/// Reads an event from its name and its data.
+pub fn read(name: &[u8], json: &Json) -> Event
+    ensures { specs.Reads name.now json.now result }
+{
+    if json::same(name, b"READY") {
+        if let Some(it) = ready(json) {
+            return Event::Ready(it);
+        }
+        return Event::Other;
+    }
+    if json::same(name, b"GUILD_CREATE") {
+        if let Some(it) = guild(json) {
+            return Event::GuildCreate(it);
+        }
+        return Event::Other;
+    }
+    if json::same(name, b"MESSAGE_CREATE") {
+        if let Some(it) = message(json) {
+            return Event::MessageCreate(it);
+        }
+        return Event::Other;
+    }
+    if json::same(name, b"INTERACTION_CREATE") {
+        if let Some(it) = interaction(json) {
+            return Event::InteractionCreate(it);
+        }
+        return Event::Other;
+    }
+    Event::Other
+}

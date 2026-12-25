@@ -1,0 +1,34 @@
+-- What a value holds.
+
+from Prim.Native.Nat use ℕ
+from Rattle.json.types use Json, Member, Member-list-view, Object, Text, make
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- A borrowed result, or none.
+abbrev pub Finds : {A : Type 0} → Option A → Option (RefValue A) → Type 0
+Finds it None = it ≡ None
+Finds it (Some found) = it ≡ Some found.now
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ left) (b ∷ right) = cond (eqb a b) (same left right) false
+
+-- The value of the first member with this name.
+abbrev pub first_named : (name : List ℕ) → List Member → Option Json
+first_named _ [] = None
+first_named name (make its value ∷ rest) = cond (same its name) (Some value) (first_named name rest)
+
+abbrev pub field : (name : List ℕ) → Json → Option Json
+field name (Object members) = first_named name (Member-list-view members)
+field _ _ = None
+
+abbrev pub text_of : Json → Option (List ℕ)
+text_of (Text it) = Some it
+text_of _ = None

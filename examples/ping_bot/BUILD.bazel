@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "ping_bot",
     deps = [
+        "//core/events",
         "//core/frame",
         "//core/json",
         "//core/ratelimit",
