@@ -24,8 +24,8 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 | Permissions | computes exactly what the specification says | owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | matches Twilight |
 | Rate limits | each step does what the specification says | at most 50 requests start in any one second. There is no theorem yet for a whole window of one bucket | only in the ping bot |
 | Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
-| JSON | never panics, never reads past the text, and stops at 64 levels. **Not** that it reads the right value, or that it always ends | none yet | only in the ping bot |
-| `examples/ping_bot` | never panics on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
+| JSON | never panics, and never reads past the text. **Not** that it reads the right value, that it stops at 64 levels, or that it always ends | none yet | matches `serde_json` |
+| `examples/ping_bot` | no overflow and no index out of bounds, on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
 | Edge | nothing, since it is Rust | | against a stand-in for Discord |
 
 ## Building
@@ -50,7 +50,7 @@ DISCORD_TOKEN=... cargo run --release --bin rattlecord-edge -- ../bazel-bin/exam
 
 The ping bot needs the Message Content intent, which you turn on in Discord's developer portal.
 
-`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight) on tens of thousands of random cases, once the probe is built.
+`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight), and its JSON reader with `serde_json`, on tens of thousands of random cases, once the probe is built.
 
 ```sh
 cd oracle && RATTLECORD_PROBE=$PWD/../bazel-bin/oracle/probe/probe cargo test

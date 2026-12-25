@@ -7,6 +7,7 @@ publish = false
 
 [dev-dependencies]
 fastrand = "2"
+serde_json = { version = "1.0.157", features = ["preserve_order", "arbitrary_precision"] }
 twilight-model = "0.18"
 twilight-util = { version = "0.18", features = ["permission-calculator", "snowflake"] }
 

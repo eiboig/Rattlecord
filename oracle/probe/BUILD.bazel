@@ -4,6 +4,7 @@ rattle_binary(
     name = "probe",
     deps = [
         "//core/frame",
+        "//core/json",
         "//core/permissions",
         "//core/snowflake",
         "@rattle//library/std",

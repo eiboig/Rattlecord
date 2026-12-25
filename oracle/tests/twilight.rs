@@ -1,4 +1,4 @@
-//! Asks the Rattle probe and Twilight the same questions. `RATTLECORD_PROBE` names the probe's executable.
+//! Asks the Rattle probe the same questions as Twilight, and serde_json for JSON. `RATTLECORD_PROBE` names the probe's executable.
 //!
 //! The two differ on purpose in a few places, and each test says how it allows for that.
 
@@ -10,6 +10,7 @@ use std::{
     thread,
 };
 
+use serde_json::Value;
 use twilight_model::{
     channel::{
         ChannelType,
@@ -148,4 +149,127 @@ fn permissions_match_twilights() {
         }
     }
     assert!(compared > 5_000, "only {compared} cases said anything");
+}
+
+fn mix(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(1_099_511_628_211))
+}
+
+/// The probe's hash of a value.
+fn mix_json(hash: u64, json: &Value) -> u64 {
+    let text = |hash, tag: u8, it: &str| mix(mix(mix(hash, &[tag]), it.as_bytes()), &[255]);
+    match json {
+        Value::Null => mix(hash, b"n"),
+        Value::Bool(it) => mix(hash, if *it { b"t" } else { b"f" }),
+        Value::Number(it) => text(hash, b'0', it.as_str()),
+        Value::String(it) => text(hash, b'"', it),
+        Value::Array(items) => mix(items.iter().fold(mix(hash, b"["), mix_json), b"]"),
+        Value::Object(members) => {
+            mix(members.iter().fold(mix(hash, b"{"), |hash, (name, it)| mix_json(text(hash, b':', name), it)), b"}")
+        }
+    }
+}
+
+const START: u64 = 14_695_981_039_346_656_037;
+
+/// A random value's text. Names in one object differ, since serde_json keeps only the last of two.
+fn some_json(random: &mut fastrand::Rng, depth: u32, out: &mut String) {
+    let space = |random: &mut fastrand::Rng, out: &mut String| out.push_str([""; 5].iter().chain(&[" ", "\n\t", "\r "]).nth(random.usize(..8)).unwrap());
+    space(random, out);
+    match random.u8(..if depth == 0 { 5 } else { 9 }) {
+        0 => out.push_str(["null", "true", "false"][random.usize(..3)]),
+        1 | 2 => out.push_str(["0", "-0", "-1.5e-3", "12", "0.001", "1e+9", "7e-2", "123456789012345678901234567890"][random.usize(..8)]),
+        3 | 4 => some_text(random, "", out),
+        5 | 6 => {
+            out.push('[');
+            for i in 0..random.usize(..5) {
+                if i > 0 { out.push(',') }
+                some_json(random, depth - 1, out);
+            }
+            space(random, out);
+            out.push(']');
+        }
+        _ => {
+            out.push('{');
+            for i in 0..random.usize(..5) {
+                if i > 0 { out.push(',') }
+                space(random, out);
+                some_text(random, &i.to_string(), out);
+                space(random, out);
+                out.push(':');
+                some_json(random, depth - 1, out);
+            }
+            space(random, out);
+            out.push('}');
+        }
+    }
+    space(random, out);
+}
+
+fn some_text(random: &mut fastrand::Rng, start: &str, out: &mut String) {
+    out.push('"');
+    out.push_str(start);
+    for _ in 0..random.usize(..6) {
+        out.push_str(["a", "é", "🐍", "\\n", "\\\"", "\\\\", "\\/", "\\u0000", "\\u00e9", "\\u20AC", "\\ud83d\\udc0d", "\\b\\f\\r\\t", "\u{7f}", "[{,:"][random.usize(..14)]);
+    }
+    out.push('"');
+}
+
+#[test]
+fn json_reads_as_serdes() {
+    let mut random = fastrand::Rng::with_seed(4);
+    let odd = ["", " ", "nul", "nulll", "null null", "01", "-", "1.", ".5", "1e", "1e+", "+1", "-01", "[1,]", "[,1]", "[", "]", "{\"a\"}", "{\"a\":}",
+        "{\"a\":1,}", "{a:1}", "\"", "\"\\", "\"\\x\"", "\"\\u12\"", "\"\\ud800\"", "\"\\udc00\"", "\"\\ud800\\u0041\"", "\"\\ud83d\\udbff\"", "\"\n\"", "\"\u{1f}\"", "'a'",
+        "NaN", "Infinity", "[1 2]", "{\"a\" 1}", "\u{feff}1", "\u{a0}1", "1\0", "//\n1", "\"\\uD83D\\uDC0D\"", "\"\\u+123\""];
+    let mut texts: Vec<String> = odd.map(String::from).to_vec();
+    for _ in 0..20_000 {
+        let mut text = String::new();
+        some_json(&mut random, 4, &mut text);
+        // Half of them are broken by losing, repeating or changing one character.
+        if random.bool() {
+            let mut chars: Vec<char> = text.chars().collect();
+            let at = random.usize(..chars.len());
+            match random.u8(..3) {
+                0 => drop(chars.remove(at)),
+                1 => chars.insert(at, chars[at]),
+                _ => chars[at] = *random.choice(b"0-+.eE\"\\[]{},: untf\n").unwrap() as char,
+            }
+            text = chars.into_iter().collect();
+        }
+        texts.push(text);
+    }
+    let answers = ask(&texts.iter().map(|it| (3, it.clone().into_bytes())).collect::<Vec<_>>());
+    let (mut good, mut bad) = (0, 0);
+    for (text, (is_json, hash)) in texts.into_iter().zip(answers) {
+        let expected = serde_json::from_str::<Value>(&text).ok().map(|it| mix_json(START, &it));
+        assert_eq!(is_json == 1, expected.is_some(), "{text:?}");
+        if expected.is_some() { good += 1 } else { bad += 1 }
+        // serde_json rewrites `1E+9` as `1e+9` and `7e2` as `7e+2`, and the core keeps the text.
+        let is_rewritten = text.as_bytes().windows(3).any(|it| {
+            it[0].is_ascii_digit() && (it[1] == b'E' || it[1] == b'e' && it[2].is_ascii_digit())
+        });
+        if is_rewritten {
+            continue;
+        }
+        assert_eq!((is_json == 1).then_some(hash), expected, "{text:?}");
+    }
+    assert!(good > 5_000 && bad > 2_000, "{good} good and {bad} bad");
+}
+
+#[test]
+fn json_stops_at_64_levels() {
+    let nested = |depth: usize| (3, ("[".repeat(depth) + &"]".repeat(depth)).into_bytes());
+    let answers = ask(&[nested(1), nested(64), nested(65), nested(1_000_000), (3, vec![b'['; 1_000_000])]);
+    assert_eq!(answers.iter().map(|it| it.0).collect::<Vec<_>>(), [1, 1, 0, 0, 0]);
+}
+
+#[test]
+fn written_texts_read_back() {
+    let mut random = fastrand::Rng::with_seed(5);
+    let mut texts: Vec<String> = (0..128u8).map(|it| char::from(it).to_string()).collect();
+    texts.extend((0..5_000).map(|_| (0..random.usize(..20)).map(|_| random.char(..)).collect()));
+    let answers = ask(&texts.iter().map(|it| (4, it.clone().into_bytes())).collect::<Vec<_>>());
+    for (text, answer) in texts.into_iter().zip(answers) {
+        assert_eq!(answer, (1, mix_json(START, &Value::String(text.clone()))), "{text:?}");
+    }
 }

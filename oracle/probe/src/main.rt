@@ -5,6 +5,7 @@
 #![targets("x86_64-linux")]
 
 use frame::Decoded;
+use json::Json;
 use permissions::{Overwrite, Role};
 use std::io::{self, Errno};
 
@@ -47,6 +48,43 @@ fn channel_permissions(payload: &[u8]) -> (u64, u64) {
     (base, permissions::in_channel(base, number(payload, 16), number(payload, 24), &roles, &overwrites))
 }
 
+fn mix(hash: u64, byte: u8) -> u64 {
+    (hash ^ byte as u64).wrapping_mul(1_099_511_628_211)
+}
+
+fn mix_text(hash: u64, tag: u8, bytes: &[u8]) -> u64 {
+    let mut hash = mix(hash, tag);
+    for &byte in bytes {
+        hash = mix(hash, byte);
+    }
+    // No UTF-8 has this byte, so it ends the text.
+    mix(hash, 255)
+}
+
+/// FNV-1a over a value's parts, which the tests compute from serde_json's too.
+fn mix_json(hash: u64, json: &Json) -> u64 {
+    match json {
+        Json::Null => mix(hash, b'n'),
+        Json::Bool(it) => mix(hash, if *it { b't' } else { b'f' }),
+        Json::Number(it) => mix_text(hash, b'0', it),
+        Json::Text(it) => mix_text(hash, b'"', it),
+        Json::Array(items) => {
+            let mut hash = mix(hash, b'[');
+            for item in items {
+                hash = mix_json(hash, item);
+            }
+            mix(hash, b']')
+        }
+        Json::Object(members) => {
+            let mut hash = mix(hash, b'{');
+            for member in members {
+                hash = mix_json(mix_text(hash, b':', &member.name), &member.value);
+            }
+            mix(hash, b'}')
+        }
+    }
+}
+
 fn answer(out: &mut Vec<u8>, kind: u8, payload: &[u8]) {
     let (a, b) = match kind {
         // An ID's text. The first number says whether it is one.
@@ -59,6 +97,20 @@ fn answer(out: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             let id = number(payload, 0);
             match snowflake::parse(&snowflake::print(id)) {
                 Some(again) => (again, snowflake::created_at(id)),
+                None => (0, 0),
+            }
+        }
+        // A JSON text. The first number says whether it is one, and the second is its hash.
+        3 => match json::parse(payload) {
+            Some(it) => (1, mix_json(14_695_981_039_346_656_037, &it)),
+            None => (0, 0),
+        },
+        // A text that `write_text` writes and `parse` reads back.
+        4 => {
+            let mut written = Vec::new();
+            json::write_text(&mut written, payload);
+            match json::parse(&written) {
+                Some(it) => (1, mix_json(14_695_981_039_346_656_037, &it)),
                 None => (0, 0),
             }
         }
