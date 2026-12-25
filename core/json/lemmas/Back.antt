@@ -1,0 +1,145 @@
+-- What the writer writes is JSON of the same value, so the reader gives it back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.json.specs.Grammar use Fits, IsJson, IsString, Led, Padded, Space, Spells, SpellsItems, SpellsMember, SpellsMembers
+from Rattle.json.specs.Lemmas.Exact use complete
+from Rattle.json.specs.Lemmas.Facts use string_step
+from Rattle.json.specs.Lemmas.Lexemes use both, decide, first_is, got, into, unless, when
+from Rattle.json.specs.Reading use and_then, number, parse, piece, prepend, string
+from Rattle.json.specs.Writing use all_escaped, escaped, more_items, more_members, quoted, written, written_items, written_members
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list, Json-list-cons, Json-list-nil, Member-list, Member-list-cons, Member-list-nil, Null, Number, Object, Text, make
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An escape is a backslash and more, or the byte itself, and never starts with a quote.
+abbrev Starts : (byte : ℕ) → Type 0
+Starts byte = (first : ℕ) × (more : List ℕ) × (escaped byte ≡ first ∷ more) × (eqb first 34 ≡ false)
+    × ((rest : List ℕ) → piece (first ∷ (more ++ rest)) ≡ Some ([ byte ], rest))
+
+escape_reads : (byte : ℕ) → Starts byte
+escape_reads byte = elim (decide (ltb byte 32)) [
+    inl low ↦ control byte low
+  | inr high ↦ elim (decide (eqb byte 34)) [
+      inl quote ↦ subst Starts (sym (is_byte byte 34 quote)) (92, [ 34 ], refl, refl, λ _. refl)
+    | inr other ↦ elim (decide (eqb byte 92)) [
+        inl slash ↦ subst Starts (sym (is_byte byte 92 slash)) (92, [ 92 ], refl, refl, λ _. refl)
+      | inr plain ↦ (byte, [],
+          unless _ _ (ap (λ c. c || eqb byte 92) other ∙ plain) ∙ unless _ _ high, other,
+          λ rest. unless _ _ high ∙ unless _ _ plain)
+      ] ] ]
+  where
+    is_byte : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+    is_byte a b h = grind
+    control : (byte : ℕ) → ltb byte 32 ≡ true → Starts byte
+    control zero _ = (92, [ 117, 48, 48, 48, 48 ], refl, refl, λ _. refl)
+    control (suc zero) _ = (92, [ 117, 48, 48, 48, 49 ], refl, refl, λ _. refl)
+    control (suc (suc zero)) _ = (92, [ 117, 48, 48, 48, 50 ], refl, refl, λ _. refl)
+    control (suc (suc (suc zero))) _ = (92, [ 117, 48, 48, 48, 51 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc zero)))) _ = (92, [ 117, 48, 48, 48, 52 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc zero))))) _ = (92, [ 117, 48, 48, 48, 53 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc zero)))))) _ = (92, [ 117, 48, 48, 48, 54 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = (92, [ 117, 48, 48, 48, 55 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = (92, [ 117, 48, 48, 48, 56 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = (92, [ 117, 48, 48, 48, 57 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = (92, [ 117, 48, 48, 48, 97 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = (92, [ 117, 48, 48, 48, 98 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = (92, [ 117, 48, 48, 48, 99 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = (92, [ 117, 48, 48, 48, 100 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = (92, [ 117, 48, 48, 48, 101 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = (92, [ 117, 48, 48, 48, 102 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))) _ = (92, [ 117, 48, 48, 49, 48 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 49 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 50 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 51 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 52 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 53 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 54 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 55 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 56 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 57 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 97 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 98 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 99 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 100 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 101 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))))))))))))) _ = (92, [ 117, 48, 48, 49, 102 ], refl, refl, λ _. refl)
+    control (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))))))))))))))))))))))))) h = grind only h
+
+-- A string reads back, whatever follows it.
+pub text_reads : (text rest : List ℕ) → string (all_escaped text ++ 34 ∷ rest) ≡ Some (text, rest)
+text_reads [] rest = string_step 34 rest
+text_reads (byte ∷ text) rest =
+    let (first, more, is, other, reads) = escape_reads byte in
+    let after : List ℕ = all_escaped text ++ 34 ∷ rest in
+    let shape : (escaped byte ++ all_escaped text) ++ 34 ∷ rest ≡ first ∷ (more ++ after) =
+      append_assoc (escaped byte) (all_escaped text) (34 ∷ rest) ∙ ap (◌++ after) is in
+    ap string shape
+    ∙ string_step first (more ++ after)
+    ∙ unless _ _ other
+    ∙ into (λ it. prepend it.0 (string it.1)) (reads after)
+    ∙ ap (prepend [ byte ]) (text_reads text rest)
+
+quoted_is : (text : List ℕ) → IsString text (quoted text)
+quoted_is text = (all_escaped text ++ [ 34 ], refl, text_reads text [])
+
+-- Whether each number in a value has the text of one.
+abbrev mutual
+  pub Sound : Json → Type 0
+  Sound (Number it) = number it ≡ Some (it, [])
+  Sound (Array items) = ItemsSound items
+  Sound (Object members) = MembersSound members
+  Sound _ = Unit {0}
+
+  pub ItemsSound : Json-list → Type 0
+  ItemsSound Json-list-nil = Unit {0}
+  ItemsSound (Json-list-cons it rest) = Sound it × ItemsSound rest
+
+  pub MembersSound : Member-list → Type 0
+  MembersSound Member-list-nil = Unit {0}
+  MembersSound (Member-list-cons (make _ value) rest) = Sound value × MembersSound rest
+
+bare : (P : List ℕ → Type 0) (text : List ℕ) → P text → Padded P text
+bare P text holds = (text, [], sym (append-nil text), ([], text, refl, refl, holds), refl)
+
+mutual
+  spells : (it : Json) → Sound it → Spells it (written it)
+  spells Null _ = refl
+  spells (Boolean true) _ = refl
+  spells (Boolean false) _ = refl
+  spells (Number it) sound = (refl, sound)
+  spells (Text it) _ = quoted_is it
+  spells (Array items) sound = (written_items items, refl, items_spell items sound)
+  spells (Object members) sound = (written_members members, refl, members_spell members sound)
+
+  items_spell : (all : Json-list) → ItemsSound all → SpellsItems all (written_items all)
+  items_spell Json-list-nil _ = refl
+  items_spell (Json-list-cons it Json-list-nil) (sound, _) =
+      subst (Padded (Spells it)) (sym (append-nil (written it))) (bare (Spells it) (written it) (spells it sound))
+  items_spell (Json-list-cons it (Json-list-cons next rest)) (sound, all) =
+      (written it, written_items (Json-list-cons next rest), refl, bare (Spells it) (written it) (spells it sound), items_spell (Json-list-cons next rest) all)
+
+  members_spell : (all : Member-list) → MembersSound all → SpellsMembers all (written_members all)
+  members_spell Member-list-nil _ = refl
+  members_spell (Member-list-cons (make name value) Member-list-nil) (sound, _) =
+      let text : List ℕ = quoted name ++ 58 ∷ written value in
+      subst (Padded (SpellsMember (make name value))) (sym (append-nil text))
+        (bare (SpellsMember (make name value)) text (quoted name, [], written value, refl, quoted_is name, refl, ([], written value, refl, refl, spells value sound)))
+  members_spell (Member-list-cons (make name value) (Member-list-cons next rest)) (sound, all) =
+      let text : List ℕ = quoted name ++ 58 ∷ written value in
+      (text, written_members (Member-list-cons next rest), more_is next rest text,
+        bare (SpellsMember (make name value)) text (quoted name, [], written value, refl, quoted_is name, refl, ([], written value, refl, refl, spells value sound)),
+        members_spell (Member-list-cons next rest) all)
+    where
+      more_is : (next : _) (rest : Member-list) (text : List ℕ) → text ++ more_members (Member-list-cons next rest) ≡ text ++ 44 ∷ written_members (Member-list-cons next rest)
+      more_is (make _ _) _ _ = refl
+
+pub is_json : (it : Json) → Sound it → IsJson it (written it)
+is_json it sound = bare (Spells it) (written it) (spells it sound)
+
+-- A value of at most 64 levels, whose numbers are JSON's, reads back as itself.
+pub reads_back : (it : Json) → Sound it → Fits 64 it → parse (written it) ≡ Some it
+reads_back it sound fits = complete it (written it) (is_json it sound) fits

@@ -14,7 +14,8 @@ async fn main() -> Result<()> {
     let token = env::var("DISCORD_TOKEN").context("set DISCORD_TOKEN")?;
     let intents = match env::var("DISCORD_INTENTS") {
         Ok(bits) => Intents::from_bits_truncate(bits.parse().context("DISCORD_INTENTS isn't a number")?),
-        Err(_) => Intents::GUILDS | Intents::GUILD_MESSAGES | Intents::MESSAGE_CONTENT,
+        // Enough for slash commands, and none that Discord has to be asked for.
+        Err(_) => Intents::GUILDS,
     };
     run(Settings {
         core: core.into(),

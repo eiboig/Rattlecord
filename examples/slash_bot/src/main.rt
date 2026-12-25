@@ -1,0 +1,87 @@
+//! A bot with two slash commands: `/ping`, and `/echo`, which says a text back. It needs no privileged intent.
+
+#![targets("x86_64-linux")]
+
+use client::{Client, Incoming};
+use events::{Event, Interaction, Kind};
+use json::Json;
+use slash::{Command, Parameter};
+
+fn copy(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// The commands that Discord shows.
+fn commands() -> Vec<Command> {
+    let mut parameters = Vec::new();
+    parameters.push(Parameter {
+        kind: slash::Kind::Text,
+        name: copy(b"text"),
+        description: copy(b"What to say"),
+        is_required: true,
+    });
+    let mut commands = Vec::new();
+    commands.push(Command { name: copy(b"ping"), description: copy(b"See whether the bot is up"), parameters: Vec::new() });
+    commands.push(Command { name: copy(b"echo"), description: copy(b"Say something back, to you alone"), parameters });
+    commands
+}
+
+/// The body that answers a command.
+fn answer(command: &[u8], event: &Json) -> Vec<u8> {
+    if json::same(command, b"ping") {
+        return slash::reply(b"pong", false);
+    }
+    if json::same(command, b"echo") {
+        if let Some(options) = json::get(event, b"data") {
+            if let Some(given) = slash::option(options, b"text") {
+                if let Some(text) = json::text(given) {
+                    return slash::reply(text, true);
+                }
+            }
+        }
+    }
+    slash::reply(b"I don't know that command.", true)
+}
+
+fn on_interaction(client: &mut Client, it: &Interaction, event: &Json) {
+    let Kind::Command = &it.kind else {
+        return;
+    };
+    let Some(command) = &it.command else {
+        return;
+    };
+    let _ = client.reply(it.id, &it.token, &answer(command, event));
+}
+
+fn on_event(client: &mut Client, name: &[u8], data: &[u8]) {
+    let Some(event) = json::parse(data) else {
+        return;
+    };
+    match events::read(name, &event) {
+        Event::Ready(it) => {
+            let _ = client.set_commands(it.application, &slash::commands(&commands()));
+        }
+        Event::InteractionCreate(it) => on_interaction(client, &it, &event),
+        _ => {}
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut client = Client::new();
+    loop {
+        match client.wait() {
+            Incoming::Event { name, data } => on_event(&mut client, &name, &data),
+            Incoming::Answer { id, status, body } => {
+                if status < 200 || status >= 300 {
+                    eprintln!("request {id} failed with status {status}");
+                }
+                drop(body);
+            }
+            Incoming::Stopped => return 0,
+            Incoming::Failed => return 1,
+        }
+    }
+}

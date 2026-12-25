@@ -1,0 +1,93 @@
+-- The JSON values that the bodies spell, and where an option stands.
+
+pub mod Names
+pub mod Lemmas
+
+pub from Rattle.json.specs use Finds, written
+
+from Names use *
+from Prim.Native.Nat use ℕ
+from Rattle.json.specs use and_then, field, same, text_of
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list-back, Json-list-view, Member, Member-list-back, Number, Object, Text, make
+from Rattle.slash.types use Channel, Command, Integer, Kind, Parameter, Role, User, Bool as Yes, Text as Words
+from RattleGenerated.Prelude use None, Option, Some
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub named : List ℕ → Json → Member
+named name value = make name value
+
+abbrev pub object : List Member → Json
+object members = Object (Member-list-back members)
+
+abbrev pub array : List Json → Json
+array items = Array (Json-list-back items)
+
+-- ---- Declaring
+
+abbrev pub digit_of : Kind → ℕ
+digit_of Words = 51
+digit_of Integer = 52
+digit_of Yes = 53
+digit_of User = 54
+digit_of Channel = 55
+digit_of Role = 56
+
+abbrev pub parameter : Parameter → Json
+parameter it = object
+    [ make n_type (Number [ digit_of it.kind ]), make n_name (Text it.name), make n_description (Text it.description),
+      make n_required (Boolean it.is_required) ]
+
+abbrev pub parameters : List Parameter → List Json
+parameters [] = []
+parameters (it ∷ rest) = parameter it ∷ parameters rest
+
+abbrev pub command : Command → Json
+command it = object [ make n_name (Text it.name), make n_description (Text it.description), make n_options (array (parameters it.parameters)) ]
+
+abbrev pub all_commands : List Command → List Json
+all_commands [] = []
+all_commands (it ∷ rest) = command it ∷ all_commands rest
+
+abbrev pub commands : List Command → Json
+commands all = array (all_commands all)
+
+-- ---- Answering
+
+-- No mention in the text notifies anyone.
+abbrev pub content : List ℕ → List Member
+content text = [ make n_content (Text text), make n_allowed_mentions (object [ make n_parse (array []) ]) ]
+
+abbrev pub flags : (is_private : Bool) → Json
+flags true = Number [ 54, 52 ]
+flags false = Number [ 48 ]
+
+abbrev pub message : List ℕ → Json
+message text = object (content text)
+
+abbrev pub response : (kind : List ℕ) → List Member → Json
+response kind its = object [ make n_type (Number kind), make n_data (object its) ]
+
+abbrev pub reply : List ℕ → (is_private : Bool) → Json
+reply text is_private = response [ 52 ] (content text ++ [ make n_flags (flags is_private) ])
+
+abbrev pub defer : (is_private : Bool) → Json
+defer is_private = response [ 53 ] [ make n_flags (flags is_private) ]
+
+-- ---- Reading
+
+abbrev pub is_named : (name : List ℕ) → Option (List ℕ) → Bool
+is_named _ None = false
+is_named name (Some its) = same its name
+
+-- The value of the first option with this name.
+abbrev pub first_option : (name : List ℕ) → List Json → Option Json
+first_option _ [] = None
+first_option name (it ∷ rest) = cond (is_named name (and_then (field n_name it) text_of)) (field n_value it) (first_option name rest)
+
+abbrev pub in_options : (name : List ℕ) → Json → Option Json
+in_options name (Array items) = first_option name (Json-list-view items)
+in_options _ _ = None
+
+abbrev pub option : (name : List ℕ) → Json → Option Json
+option name holder = and_then (field n_options holder) (in_options name)

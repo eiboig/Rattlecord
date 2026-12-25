@@ -57,6 +57,8 @@ pub struct Interaction {
     pub user: u64,
     pub guild: Option<u64>,
     pub channel: Option<u64>,
+    /// What the user may do in this channel, as Discord worked it out. `None` in a direct message.
+    pub permissions: Option<u64>,
     /// The command's name.
     pub command: Option<Vec<u8>>,
     /// The ID that the bot gave to the button, menu or form.
@@ -170,6 +172,13 @@ fn inner_text(json: &Json, outer: &[u8], name: &[u8]) -> Option<Vec<u8>>
     text(json::get(json, outer)?, name)
 }
 
+/// The number in a member of a member, which Discord writes like an ID.
+fn inner_id(json: &Json, outer: &[u8], name: &[u8]) -> Option<u64>
+    ensures { specs.IdAt (specs.within outer.now name.now json.now) result }
+{
+    id(json::get(json, outer)?, name)
+}
+
 fn interaction(json: &Json) -> Option<Interaction>
     ensures { specs.IsInteraction json.now result }
 {
@@ -181,6 +190,7 @@ fn interaction(json: &Json) -> Option<Interaction>
         user: user(json)?,
         guild: id(json, b"guild_id"),
         channel: id(json, b"channel_id"),
+        permissions: inner_id(json, b"member", b"permissions"),
         command: inner_text(json, b"data", b"name"),
         component: inner_text(json, b"data", b"custom_id"),
     })

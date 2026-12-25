@@ -140,7 +140,7 @@ fn event(payload: &[u8]) -> (u64, u64) {
             };
             let hash = mix_id(mix_id(mix(start, kind), it.id), it.application);
             let hash = mix_id(mix_text(hash, b'"', &it.token), it.user);
-            let hash = mix_some_id(mix_some_id(hash, &it.guild), &it.channel);
+            let hash = mix_some_id(mix_some_id(mix_some_id(hash, &it.guild), &it.channel), &it.permissions);
             (4, mix_some_text(mix_some_text(hash, &it.command), &it.component))
         }
         Event::Other => (0, 2),

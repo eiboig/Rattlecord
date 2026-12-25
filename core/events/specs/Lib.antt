@@ -85,7 +85,7 @@ abbrev pub IsInteraction : Json → Option Interaction → Type 0
 IsInteraction json (Some it) =
     HasId n_id json (Some it.id) × (it.kind ≡ kind json) × HasId n_application_id json (Some it.application)
     × (text n_token json ≡ Some it.token) × IdAt (user json) (Some it.user) × HasId n_guild_id json it.guild
-    × HasId n_channel_id json it.channel × (it.command ≡ inner_text n_data n_name json)
+    × HasId n_channel_id json it.channel × IdAt (within n_member n_permissions json) it.permissions × (it.command ≡ inner_text n_data n_name json)
     × (it.component ≡ inner_text n_data n_custom_id json)
 IsInteraction json None =
     HasId n_id json None ⊎ (HasId n_application_id json None ⊎ ((text n_token json ≡ None) ⊎ IdAt (user json) None))

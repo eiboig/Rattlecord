@@ -3,8 +3,10 @@
 
 pub mod Reading
 pub mod Access
+pub mod Writing
 pub mod Grammar
 pub mod Lemmas
 
 pub from Reading use *
 pub from Access use *
+pub from Writing use *

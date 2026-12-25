@@ -472,23 +472,100 @@ pub fn text<'a>(json: &'a Json) -> Option<&'a [u8]>
     if let Json::Text(it) = json { Some(it) } else { None }
 }
 
+/// Adds the escape of one byte of a string.
+fn write_byte(out: &mut Vec<u8>, byte: u8)
+    ensures { out.new ≡ out.old ++ specs.escaped byte }
+{
+    if byte == b'"' || byte == b'\\' {
+        out.push(b'\\');
+        out.push(byte);
+        return;
+    }
+    if byte >= 0x20 {
+        out.push(byte);
+        return;
+    }
+    out.push(b'\\');
+    out.push(b'u');
+    out.push(b'0');
+    out.push(b'0');
+    out.push(b'0' + byte / 16);
+    let low = byte % 16;
+    out.push(if low < 10 { b'0' + low } else { b'a' + (low - 10) });
+}
+
 /// Writes a string with its quotes and escapes.
-pub fn write_text(out: &mut Vec<u8>, text: &[u8]) {
+pub fn write_text(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+{
     out.push(b'"');
-    for &byte in text {
-        if byte == b'"' || byte == b'\\' {
-            out.push(b'\\');
-            out.push(byte);
-        } else if byte < 0x20 {
-            for &it in b"\\u00" {
-                out.push(it);
-            }
-            out.push(b'0' + byte / 16);
-            let low = byte % 16;
-            out.push(if low < 10 { b'0' + low } else { b'a' + (low - 10) });
-        } else {
-            out.push(byte);
-        }
+    let mut rest = text;
+    while let Some((byte, after)) = first(rest) {
+        write_byte(out, byte);
+        rest = after;
     }
     out.push(b'"');
+}
+
+/// Writes a value. A `Number` is written as it is, so its text has to be one of JSON's.
+#[partial]
+#[never_panics]
+pub fn write(out: &mut Vec<u8>, json: &Json)
+    ensures { out.new ≡ out.old ++ specs.written json.now }
+{
+    match json {
+        Json::Null => out.extend_from_slice(b"null"),
+        Json::Bool(true) => out.extend_from_slice(b"true"),
+        Json::Bool(false) => out.extend_from_slice(b"false"),
+        Json::Number(it) => out.extend_from_slice(it),
+        Json::Text(it) => write_text(out, it),
+        Json::Array(items) => write_items(out, items),
+        Json::Object(members) => write_members(out, members),
+    }
+}
+
+#[partial]
+#[never_panics]
+fn write_items(out: &mut Vec<u8>, items: &[Json])
+    ensures { out.new ≡ out.old ++ specs.written_array items.now }
+{
+    out.push(b'[');
+    if items.len() > 0 {
+        write(out, &items[0]);
+        let mut rest = &items[1..];
+        while rest.len() > 0 {
+            out.push(b',');
+            write(out, &rest[0]);
+            rest = &rest[1..];
+        }
+    }
+    out.push(b']');
+}
+
+#[partial]
+#[never_panics]
+fn write_member(out: &mut Vec<u8>, member: &Member)
+    ensures { out.new ≡ out.old ++ specs.written_member member.now }
+{
+    write_text(out, &member.name);
+    out.push(b':');
+    write(out, &member.value);
+}
+
+#[partial]
+#[never_panics]
+fn write_members(out: &mut Vec<u8>, members: &[Member])
+    ensures { out.new ≡ out.old ++ specs.written_object members.now }
+{
+    out.push(b'{');
+    if members.len() > 0 {
+        write_member(out, &members[0]);
+        let mut rest = &members[1..];
+        while rest.len() > 0 {
+            out.push(b',');
+            write_member(out, &rest[0]);
+            rest = &rest[1..];
+        }
+    }
+    out.push(b'}');
 }

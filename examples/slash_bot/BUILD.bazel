@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "slash_bot",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core/client",
+        "//core/events",
+        "//core/json",
+        "//core/slash",
+        "@rattle//library/std",
+    ],
+)

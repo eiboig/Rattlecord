@@ -1,0 +1,48 @@
+-- The names that Discord uses, in ASCII.
+
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌
+
+-- "type"
+abbrev pub n_type : List ℕ
+n_type = [ 116, 121, 112, 101 ]
+
+-- "name"
+abbrev pub n_name : List ℕ
+n_name = [ 110, 97, 109, 101 ]
+
+-- "description"
+abbrev pub n_description : List ℕ
+n_description = [ 100, 101, 115, 99, 114, 105, 112, 116, 105, 111, 110 ]
+
+-- "required"
+abbrev pub n_required : List ℕ
+n_required = [ 114, 101, 113, 117, 105, 114, 101, 100 ]
+
+-- "options"
+abbrev pub n_options : List ℕ
+n_options = [ 111, 112, 116, 105, 111, 110, 115 ]
+
+-- "parse"
+abbrev pub n_parse : List ℕ
+n_parse = [ 112, 97, 114, 115, 101 ]
+
+-- "content"
+abbrev pub n_content : List ℕ
+n_content = [ 99, 111, 110, 116, 101, 110, 116 ]
+
+-- "allowed_mentions"
+abbrev pub n_allowed_mentions : List ℕ
+n_allowed_mentions = [ 97, 108, 108, 111, 119, 101, 100, 95, 109, 101, 110, 116, 105, 111, 110, 115 ]
+
+-- "data"
+abbrev pub n_data : List ℕ
+n_data = [ 100, 97, 116, 97 ]
+
+-- "flags"
+abbrev pub n_flags : List ℕ
+n_flags = [ 102, 108, 97, 103, 115 ]
+
+-- "value"
+abbrev pub n_value : List ℕ
+n_value = [ 118, 97, 108, 117, 101 ]

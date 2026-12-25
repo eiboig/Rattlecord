@@ -1,0 +1,51 @@
+-- Every body is JSON of the value that its specification names, whatever the texts in it.
+
+from Prim.Native.Nat use ℕ
+from Rattle.json.specs use number, parse, written
+from Rattle.json.specs.Grammar use Fits, ItemsFit
+from Rattle.json.specs.Lemmas.Back use ItemsSound, Sound, reads_back
+from Rattle.json.types use Json, Json-list-back
+from Rattle.slash.specs use all_commands, command, commands, defer, digit_of, flags, message, parameter, parameters, reply
+from Rattle.slash.types use Bool as Yes, Channel, Command, Integer, Kind, Parameter, Role, Text as Words, User
+from RattleGenerated.Prelude use Some
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub message_reads : (text : List ℕ) → parse (written (message text)) ≡ Some (message text)
+message_reads text = reads_back (message text) (tt, ((tt, tt), tt)) (tt, ((tt, tt), tt))
+
+pub reply_reads : (text : List ℕ) (is_private : Bool) → parse (written (reply text is_private)) ≡ Some (reply text is_private)
+reply_reads text true = reads_back (reply text true) (refl, ((tt, ((tt, tt), (refl, tt))), tt)) (tt, ((tt, ((tt, tt), (tt, tt))), tt))
+reply_reads text false = reads_back (reply text false) (refl, ((tt, ((tt, tt), (refl, tt))), tt)) (tt, ((tt, ((tt, tt), (tt, tt))), tt))
+
+pub defer_reads : (is_private : Bool) → parse (written (defer is_private)) ≡ Some (defer is_private)
+defer_reads true = reads_back (defer true) (refl, ((refl, tt), tt)) (tt, ((tt, tt), tt))
+defer_reads false = reads_back (defer false) (refl, ((refl, tt), tt)) (tt, ((tt, tt), tt))
+
+kind_sound : (kind : Kind) → number [ digit_of kind ] ≡ Some ([ digit_of kind ], [])
+kind_sound Words = refl
+kind_sound Integer = refl
+kind_sound Yes = refl
+kind_sound User = refl
+kind_sound Channel = refl
+kind_sound Role = refl
+
+parameters_sound : (all : List Parameter) → ItemsSound (Json-list-back (parameters all))
+parameters_sound [] = tt
+parameters_sound (it ∷ rest) = ((kind_sound it.kind, (tt, (tt, (tt, tt)))), parameters_sound rest)
+
+parameters_fit : (all : List Parameter) → ItemsFit 61 (Json-list-back (parameters all))
+parameters_fit [] = tt
+parameters_fit (_ ∷ rest) = ((tt, (tt, (tt, (tt, tt)))), parameters_fit rest)
+
+commands_sound : (all : List Command) → ItemsSound (Json-list-back (all_commands all))
+commands_sound [] = tt
+commands_sound (it ∷ rest) = ((tt, (tt, (parameters_sound it.parameters, tt))), commands_sound rest)
+
+commands_fit : (all : List Command) → ItemsFit 63 (Json-list-back (all_commands all))
+commands_fit [] = tt
+commands_fit (it ∷ rest) = ((tt, (tt, (parameters_fit it.parameters, tt))), commands_fit rest)
+
+pub commands_read : (all : List Command) → parse (written (commands all)) ≡ Some (commands all)
+commands_read all = reads_back (commands all) (commands_sound all) (commands_fit all)

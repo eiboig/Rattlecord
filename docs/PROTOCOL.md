@@ -25,6 +25,8 @@ A payload is at most 16 MiB (16,777,216 bytes). A receiver stops the run at a la
 
 A status of 0 means that no answer came, and then the body says why. The flags say which of the headers were there, from the lowest bit: limit, remaining, reset after and retry after. The fifth bit is set if the limit is global. A missing number is 0. Times are in milliseconds, rounded up.
 
+The edge sends a `Tick` at least every 100 milliseconds, and one right before each `GatewayEvent` and `HttpResult`. So a core's time is never old when it takes one of these in.
+
 The edge copies an event's JSON byte for byte, and it sends events that it doesn't know. So a core has to skip names that it doesn't know.
 
 ## From the core to the edge

@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.json.specs use Finds, and_then, field
+from Rattle.json.types use Array, Json, Json-list-back, Json-list-view, Json-list-view-back
+from Rattle.slash.crate.needs use option-loop-rest-init-goal
+from Rattle.slash.specs use first_option, in_options
+from Rattle.slash.specs.Names use n_options
+from RattleGenerated.Prelude use None, Option, Some, ◌≡◌
+from RattleOwnership.References use RefValue
+from std.Path use ap, sym, ◌∙◌
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+some_is : {A : Type 0} (a b : A) → Some a ≡ Some b → a ≡ b
+some_is a b is = cc only is
+
+found : {A : Type 0} (spec : Option A) (result : Option (RefValue A)) (it : RefValue A) → Finds spec result → result ≡ Some it → spec ≡ Some it.now
+found spec None it _ is = cc only is
+found spec (Some got) it finds is = finds ∙ ap (λ it. Some it.now) (some_is got it is)
+
+pub option-loop-rest-init {𝓁} : option-loop-rest-init-goal {𝓁}
+option-loop-rest-init known =
+    let name = known.args.name.now in
+    let holder = known.args.holder.now in
+    let items = known.in-Array.field-0 in
+    let held : field n_options holder ≡ Some (Array (Json-list-back items)) =
+      found (field n_options holder) known.get.result known.in_ok-get.field-0 known.get.ensures.value known.in_ok-get.is
+      ∙ ap Some known.in-Array.is in
+    let backwards : known.deref-rest.result.now ≡ items = known.deref-rest.ensures.value in
+    ap (first_option name) (backwards ∙ sym (Json-list-view-back items))
+    ∙ sym (ap (λ it. and_then it (in_options name)) held)

@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.client.crate.given use is_token-given
+from Rattle.client.specs use all_token
+from RattleGenerated.Prelude use ◌≡◌
+
+abbrev pub is_token {𝓁} : is_token-given {𝓁, _}
+is_token = record { loop-byte = λ now. all_token now.byte-iterator ≡ all_token now.text.now; }

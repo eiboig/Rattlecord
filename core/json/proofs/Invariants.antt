@@ -2,11 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.json.crate.given use
-    after_word-given, array-given, digits-given, get-given, object-given, same-given, skip_space-given, string-given
+    after_word-given, array-given, digits-given, get-given, object-given, same-given, skip_space-given, string-given, write_items-given, write_members-given, write_text-given
 from Rattle.json.specs.Access use field, first_named, same as spec_same
+from Rattle.json.specs.Writing use all_escaped, more_items, more_members, written_items, written_members
+from Rattle.json.types use Json-list-back, Member-list-back
 from Rattle.json.specs.Reading use
     after_digits, after_space, after_word as spec_after_word, front_digits, items, member, prepend, prepend_all, string as spec_string, value
-from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use length, [], ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
 
 -- Each loop keeps what is read so far, together with what the rest will give, equal to the whole answer.
 
@@ -59,4 +61,20 @@ abbrev pub get {𝓁} : get-given {𝓁, _}
 get = record {
   loop-rest = λ now. first_named now.name.now now.rest.now ≡ field now.name.now now.json.now;
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub write_text {𝓁} : write_text-given {𝓁, _}
+write_text = record {
+  loop-rest = λ now. now.out.old ++ all_escaped now.rest.now ≡ (now.args.out.old ++ [ 34 ]) ++ all_escaped now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub write_items {𝓁} : write_items-given {𝓁, _}
+write_items = record {
+  loop-rest = λ now. now.out.old ++ more_items (Json-list-back now.rest.now) ≡ now.args.out.old ++ 91 ∷ written_items (Json-list-back now.items.now);
+}
+
+abbrev pub write_members {𝓁} : write_members-given {𝓁, _}
+write_members = record {
+  loop-rest = λ now. now.out.old ++ more_members (Member-list-back now.rest.now) ≡ now.args.out.old ++ 123 ∷ written_members (Member-list-back now.members.now);
 }

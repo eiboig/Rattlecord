@@ -1,0 +1,55 @@
+-- What the writer writes. `lemmas/Back.antt` proves that it reads back as the same value.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.json.types use Array, Bool as Boolean, Json, Json-list, Json-list-back, Json-list-cons, Json-list-nil, Member, Member-list, Member-list-back, Member-list-cons, Member-list-nil, Null, Number, Object, Text, make
+from native.Bool use eqb, ltb
+from std.Bool use cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub escaped : (byte : ℕ) → List ℕ
+escaped byte =
+    cond (eqb byte 34 || eqb byte 92) [ 92, byte ]
+      (cond (ltb byte 32) [ 92, 117, 48, 48, 48 + byte / 16, cond (ltb (byte % 16) 10) (48 + byte % 16) (87 + byte % 16) ] [ byte ])
+
+abbrev pub all_escaped : List ℕ → List ℕ
+all_escaped [] = []
+all_escaped (byte ∷ rest) = escaped byte ++ all_escaped rest
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = 34 ∷ (all_escaped text ++ [ 34 ])
+
+abbrev mutual
+  pub written : Json → List ℕ
+  written Null = [ 110, 117, 108, 108 ]
+  written (Boolean true) = [ 116, 114, 117, 101 ]
+  written (Boolean false) = [ 102, 97, 108, 115, 101 ]
+  written (Number it) = it
+  written (Text it) = quoted it
+  written (Array items) = 91 ∷ (written_items items ++ [ 93 ])
+  written (Object members) = 123 ∷ (written_members members ++ [ 125 ])
+
+  pub written_items : Json-list → List ℕ
+  written_items Json-list-nil = []
+  written_items (Json-list-cons it rest) = written it ++ more_items rest
+
+  -- Each with a comma before it.
+  pub more_items : Json-list → List ℕ
+  more_items Json-list-nil = []
+  more_items (Json-list-cons it rest) = 44 ∷ (written it ++ more_items rest)
+
+  pub written_members : Member-list → List ℕ
+  written_members Member-list-nil = []
+  written_members (Member-list-cons (make name value) rest) = (quoted name ++ 58 ∷ written value) ++ more_members rest
+
+  pub more_members : Member-list → List ℕ
+  more_members Member-list-nil = []
+  more_members (Member-list-cons (make name value) rest) = 44 ∷ ((quoted name ++ 58 ∷ written value) ++ more_members rest)
+
+abbrev pub written_member : Member → List ℕ
+written_member (make name value) = quoted name ++ 58 ∷ written value
+
+abbrev pub written_array : List Json → List ℕ
+written_array items = 91 ∷ (written_items (Json-list-back items) ++ [ 93 ])
+
+abbrev pub written_object : List Member → List ℕ
+written_object members = 123 ∷ (written_members (Member-list-back members) ++ [ 125 ])

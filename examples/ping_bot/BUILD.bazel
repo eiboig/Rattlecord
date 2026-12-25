@@ -2,12 +2,12 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "ping_bot",
+    visibility = ["//visibility:public"],
     deps = [
+        "//core/client",
         "//core/events",
-        "//core/frame",
         "//core/json",
-        "//core/ratelimit",
-        "//core/snowflake",
+        "//core/slash",
         "@rattle//library/std",
     ],
 )

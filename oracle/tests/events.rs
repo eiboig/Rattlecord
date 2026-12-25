@@ -135,7 +135,7 @@ fn check_interaction(data: &Value) {
     let channel = it.channel_id.or(it.channel.as_ref().map(|it| it.id));
     let hash = Hash::new().bytes(&[it.kind as u8]).id(it.id.get()).id(it.application_id.get()).text(&it.token)
         .id(it.author_id().unwrap().get()).id(it.guild_id.map_or(0, |it| it.get())).id(channel.map_or(0, |it| it.get()))
-        .some_text(command).some_text(component);
+        .id(it.member.as_ref().and_then(|it| it.permissions).map_or(0, |it| it.bits())).some_text(command).some_text(component);
     assert_eq!(ask("INTERACTION_CREATE", data), (4, hash.0), "{data}");
 }
 

@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.json.types use Json-list-view
+from Rattle.slash.crate.given use commands-given, option-given, parameters-given
+from Rattle.slash.specs use all_commands, first_option, option as spec_option, parameters as spec_parameters
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub parameters {𝓁} : parameters-given {𝓁, _}
+parameters = record { loop-it = λ now. now.out ++ spec_parameters now.it-iterator ≡ spec_parameters now.all.now; }
+
+abbrev pub commands {𝓁} : commands-given {𝓁, _}
+commands = record { loop-it = λ now. now.out ++ all_commands now.it-iterator ≡ all_commands now.all.now; }
+
+abbrev pub option {𝓁} : option-given {𝓁, _}
+option = record {
+  loop-rest = λ now. first_option now.name.now now.rest.now ≡ spec_option now.name.now now.holder.now;
+  loop-rest-measure = λ now. length now.rest;
+}

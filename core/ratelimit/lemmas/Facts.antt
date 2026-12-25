@@ -1,11 +1,13 @@
 -- What the steps of `Global` add up to: at most 50 requests start in any one second.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.ratelimit.specs use recent
+from Rattle.ratelimit.specs use Answers, Blocks, Takes, recent
+from Rattle.ratelimit.types use Bucket
 from native.Bool use leb, ltb
 from native.List use length
-from std.Bool use cond, ◌&&◌
+from std.Bool use cond, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 -- A history has the times of the requests that started, newest first. Each step was allowed when at most
 -- 50, itself included, were less than a second old. A clock that goes back breaks nothing.
@@ -32,3 +34,44 @@ pub at_most_50_a_second : (start : ℕ) (history : List ℕ)
 at_most_50_a_second _ [] _ = omega
 at_most_50_a_second start (time ∷ rest) (few, before) =
     grind (at_most_50_a_second start rest before, second_is_recent start time rest)
+
+-- ---- A bucket's window
+
+-- What may happen to a bucket while a window lasts. A refused request changes nothing, so it isn't here.
+pub data Event : Type 0 where
+  starts : (now : ℕ) → Event
+  answered : (now limit remaining reset_after : ℕ) → Event
+  blocked : (now retry_after : ℕ) → Event
+
+abbrev pub Happens : Bucket → Event → Bucket → Type 0
+Happens old (starts now) new = now < old.resets_at × Takes old now new true
+Happens old (answered now limit remaining reset_after) new = Answers old now limit remaining reset_after new
+Happens old (blocked now retry_after) new = Blocks old now retry_after new
+
+-- The events are in order, newest first, and lead from one bucket to the other.
+abbrev pub Leads : Bucket → List Event → Bucket → Type 0
+Leads first [] last = last ≡ first
+Leads first (event ∷ earlier) last = (middle : Bucket) × Leads first earlier middle × Happens middle event last
+
+abbrev pub count_starts : List Event → ℕ
+count_starts [] = 0
+count_starts (starts _ ∷ rest) = suc (count_starts rest)
+count_starts (_ ∷ rest) = count_starts rest
+
+-- `used` misses no request of the window.
+all_counted : (first last : Bucket) (events : List Event) → Leads first events last → first.used + count_starts events ≤ last.used
+all_counted first last [] same = grind only same
+all_counted first last (starts now ∷ rest) (middle, before, (inside, takes)) =
+    grind only (all_counted first middle rest before, takes, inside)
+all_counted first last (answered _ _ _ _ ∷ rest) (middle, before, answers) = grind only (all_counted first middle rest before, answers)
+all_counted first last (blocked _ _ ∷ rest) (middle, before, blocks) = grind only (all_counted first middle rest before, blocks)
+
+-- When a request starts, the window has had no more than its limit, that request and the one that opened it
+-- included. The limit is the one that Discord's latest answer gave, and 1 until there is one.
+pub window_keeps_its_limit : (before first last : Bucket) (opened now : ℕ) (events : List Event)
+    → before.resets_at ≤ opened → Takes before opened first true
+    → Leads first (starts now ∷ events) last
+    → 1 + count_starts (starts now ∷ events) ≤ last.limit
+window_keeps_its_limit before first last opened now events ended opens leads =
+    let (_, _, (_, takes)) = leads in
+    grind only (all_counted first last (starts now ∷ events) leads, takes, opens, ended)

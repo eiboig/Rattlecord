@@ -22,7 +22,12 @@ use hyper_util::{
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use tokio::{process::Command, sync::mpsc, task::JoinSet};
+use tokio::{
+    process::Command,
+    signal::unix::{SignalKind, signal},
+    sync::mpsc,
+    task::JoinSet,
+};
 use twilight_gateway::{CloseFrame, ConfigBuilder, Intents, Message, Shard, ShardId};
 
 pub const DISCORD_REST: &str = "https://discord.com/api/v10/";
@@ -173,7 +178,13 @@ pub async fn run(settings: Settings) -> Result<()> {
     let mut writing = tokio::spawn(async move {
         while let Some(it) = waiting.recv().await {
             match it.encode() {
-                Ok(_) => frame::write(&mut core_input, &it).await?,
+                Ok(_) => {
+                    // The core counts from the last time that it was told, so an old one would open a rate limit early.
+                    if matches!(it, ToCore::GatewayEvent { .. } | ToCore::HttpResult { .. }) {
+                        frame::write(&mut core_input, &ToCore::Tick { now_ms: now_ms() }).await?;
+                    }
+                    frame::write(&mut core_input, &it).await?
+                }
                 Err(error) => tracing::warn!(%error, "dropped a frame"),
             }
         }
@@ -202,6 +213,8 @@ pub async fn run(settings: Settings) -> Result<()> {
         anyhow::Ok(())
     });
 
+    // What `docker stop` and systemd send.
+    let mut asked_to_stop = signal(SignalKind::terminate())?;
     let mut requests = JoinSet::new();
     let outcome = loop {
         tokio::select! {
@@ -241,6 +254,7 @@ pub async fn run(settings: Settings) -> Result<()> {
             },
             Some(_) = requests.join_next() => {}
             _ = tokio::signal::ctrl_c() => break Ok(()),
+            _ = asked_to_stop.recv() => break Ok(()),
         }
     };
 

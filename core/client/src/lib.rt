@@ -1,0 +1,403 @@
+//! A bot's side of the pipe: it takes in events, and sends requests as soon as the rate limits allow.
+//!
+//! Call `wait` in a loop. Requests are sent while it waits.
+
+#![targets("x86_64-linux")]
+
+use frame::Decoded;
+use ratelimit::{Bucket, Global};
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+const HELLO: u8 = 0;
+const GATEWAY_EVENT: u8 = 1;
+const HTTP_RESULT: u8 = 2;
+const TICK: u8 = 3;
+const HTTP_REQUEST: u8 = 128;
+const VERSION: u64 = 1;
+
+pub const GET: u8 = 0;
+pub const POST: u8 = 1;
+pub const PUT: u8 = 2;
+pub const PATCH: u8 = 3;
+pub const DELETE: u8 = 4;
+
+/// How many requests may wait at once, so that a flood can't use up memory.
+pub const MAX_WAITING: usize = 1024;
+const MAX_ROUTES: usize = 1024;
+/// How often one request is sent while Discord answers with 429.
+const MAX_TRIES: u32 = 5;
+
+/// What a bot has to look at.
+#[derive(Drop)]
+pub enum Incoming {
+    /// `data` is JSON, which `json::parse` and then `events::read` read.
+    Event { name: Vec<u8>, data: Vec<u8> },
+    /// Discord's answer to the request that `send` gave this ID. A status of 0 means that none came, and then
+    /// the body says why. It may have been carried out all the same, so it isn't sent again.
+    Answer { id: u64, status: u64, body: Vec<u8> },
+    /// The edge has closed the pipe, so the bot should end.
+    Stopped,
+    /// The pipe can't be used any more.
+    Failed,
+}
+
+#[derive(Drop)]
+struct Request {
+    id: u64,
+    route: Vec<u8>,
+    /// The whole payload of its frame.
+    payload: Vec<u8>,
+    /// Whether it counts for the bot's global limit. Answers to interactions don't.
+    is_global: bool,
+    tries: u32,
+}
+
+#[derive(Drop)]
+struct Route {
+    name: Vec<u8>,
+    bucket: Bucket,
+}
+
+#[derive(Drop)]
+pub struct Client {
+    /// The last time that the edge gave, and 0 before that.
+    now: u64,
+    routes: Vec<Route>,
+    global: Global,
+    /// Oldest first.
+    waiting: Vec<Request>,
+    /// Those that Discord hasn't answered yet.
+    sent: Vec<Request>,
+    next_id: u64,
+    input: Vec<u8>,
+}
+
+/// The number in `size` bytes, largest first. A byte past the end is 0.
+fn number(bytes: &[u8], at: usize, size: usize) -> u64 {
+    let mut value: u64 = 0;
+    let mut i = 0;
+    while i < size {
+        let byte = match bytes.get(at.wrapping_add(i)) {
+            Some(byte) => *byte,
+            None => 0,
+        };
+        value = value.wrapping_mul(256).wrapping_add(byte as u64);
+        i += 1;
+    }
+    value
+}
+
+/// The bytes from `at`, or none if it is past the end.
+fn from(bytes: &[u8], at: usize) -> &[u8] {
+    if at <= bytes.len() { &bytes[at..] } else { &bytes[bytes.len()..] }
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ bytes.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn push_field(out: &mut Vec<u8>, bytes: &[u8])
+    requires { length bytes.now < 4294967296 }
+    ensures { out.new ≡ out.old ++ specs.sized bytes.now }
+{
+    let size = bytes.len();
+    out.push((size / 16_777_216 % 256) as u8);
+    out.push((size / 65_536 % 256) as u8);
+    out.push((size / 256 % 256) as u8);
+    out.push((size % 256) as u8);
+    out.extend_from_slice(bytes);
+}
+
+/// Counts a request for its route and for the whole bot, or for neither if one of them is full.
+fn may_start(bucket: &mut Bucket, global: &mut Global, now: u64, is_global: bool) -> bool
+    ensures { specs.Starts bucket.old global.old now is_global bucket.new global.new result }
+{
+    if !bucket.is_ready(now) {
+        return false;
+    }
+    if is_global && !global.take(now) {
+        return false;
+    }
+    bucket.take(now)
+}
+
+impl Client {
+    pub fn new() -> Client {
+        Client {
+            now: 0,
+            routes: Vec::new(),
+            global: Global::new(),
+            waiting: Vec::new(),
+            sent: Vec::new(),
+            next_id: 1,
+            input: Vec::new(),
+        }
+    }
+
+    /// Queues a request, and gives its ID. It is `None` if too many wait already, or if it is too large.
+    ///
+    /// The path has no leading slash. Requests of one `route` share a rate limit, so the route should be the
+    /// method and the path, with each ID left out except the first channel, server or webhook.
+    pub fn send(&mut self, method: u8, path: &[u8], route: &[u8], body: &[u8]) -> Option<u64> {
+        self.queue(method, path, route, body, true)
+    }
+
+    fn queue(&mut self, method: u8, path: &[u8], route: &[u8], body: &[u8], is_global: bool) -> Option<u64> {
+        if self.waiting.len() >= MAX_WAITING || path.len() > 4096 || route.len() > 4096 {
+            return None;
+        }
+        if body.len() > frame::MAX_PAYLOAD - 16_384 {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&id.to_be_bytes());
+        payload.push(method);
+        push_field(&mut payload, path);
+        push_field(&mut payload, route);
+        payload.extend_from_slice(body);
+        self.waiting.push(Request { id, route: copy(route), payload, is_global, tries: 0 });
+        Some(id)
+    }
+
+    /// Posts a message, whose body `slash::message` makes.
+    pub fn send_message(&mut self, channel: u64, body: &[u8]) -> Option<u64> {
+        let mut path = Vec::new();
+        path.extend_from_slice(b"channels/");
+        path.extend_from_slice(&snowflake::print(channel));
+        path.extend_from_slice(b"/messages");
+        self.send(POST, &path, &path, body)
+    }
+
+    /// Answers an interaction, with a body from `slash::reply` or `slash::defer`. Discord waits 3 seconds for it.
+    pub fn reply(&mut self, interaction: u64, token: &[u8], body: &[u8]) -> Option<u64> {
+        if !is_token(token) {
+            return None;
+        }
+        let mut path = Vec::new();
+        path.extend_from_slice(b"interactions/");
+        path.extend_from_slice(&snowflake::print(interaction));
+        path.push(b'/');
+        path.extend_from_slice(token);
+        path.extend_from_slice(b"/callback");
+        self.queue(POST, &path, &path, body, false)
+    }
+
+    /// Changes the first answer to an interaction, such as one that `slash::defer` put off. It takes a body
+    /// from `slash::message`, for up to 15 minutes.
+    pub fn edit_reply(&mut self, application: u64, token: &[u8], body: &[u8]) -> Option<u64> {
+        if !is_token(token) {
+            return None;
+        }
+        let mut path = Vec::new();
+        path.extend_from_slice(b"webhooks/");
+        path.extend_from_slice(&snowflake::print(application));
+        path.push(b'/');
+        path.extend_from_slice(token);
+        path.extend_from_slice(b"/messages/@original");
+        self.queue(PATCH, &path, &path, body, false)
+    }
+
+    /// Makes these the bot's commands in all servers, in place of any that it had. `slash::commands` makes the body.
+    pub fn set_commands(&mut self, application: u64, body: &[u8]) -> Option<u64> {
+        let mut path = Vec::new();
+        path.extend_from_slice(b"applications/");
+        path.extend_from_slice(&snowflake::print(application));
+        path.extend_from_slice(b"/commands");
+        self.send(PUT, &path, &path, body)
+    }
+
+    /// Where a route's bucket is. It is `None` if there are too many, and none of them may go.
+    fn find_route(&mut self, name: &[u8]) -> Option<usize>
+        ensures { (i : _) → result ≡ Some i → i < length self.new.routes }
+    {
+        let mut i = 0;
+        while i < self.routes.len() {
+            if json::same(&self.routes[i].name, name) {
+                return Some(i);
+            }
+            i += 1;
+        }
+        let new = Route { name: copy(name), bucket: Bucket::new() };
+        if self.routes.len() < MAX_ROUTES {
+            self.routes.push(new);
+            return Some(self.routes.len() - 1);
+        }
+        // A bucket whose window and block are over says nothing that a new one doesn't.
+        i = 0;
+        while i < self.routes.len() {
+            let bucket = &self.routes[i].bucket;
+            if bucket.resets_at <= self.now && bucket.blocked_until <= self.now {
+                self.routes[i] = new;
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// The frames of the requests that may start now, which count as sent.
+    fn start(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        // No time has come yet.
+        if self.now == 0 {
+            return out;
+        }
+        let waiting = std::mem::replace(&mut self.waiting, Vec::new());
+        for mut request in waiting {
+            let starts = match self.find_route(&request.route) {
+                Some(i) => may_start(&mut self.routes[i].bucket, &mut self.global, self.now, request.is_global),
+                None => false,
+            };
+            if starts && request.payload.len() <= frame::MAX_PAYLOAD {
+                out.extend_from_slice(&frame::encode(HTTP_REQUEST, &request.payload));
+                request.tries = request.tries.wrapping_add(1);
+                self.sent.push(request);
+            } else {
+                self.waiting.push(request);
+            }
+        }
+        out
+    }
+
+    /// Takes in an answer. It is `None` if the request will be sent again.
+    fn on_result(&mut self, payload: &[u8]) -> Option<Incoming> {
+        let (id, status) = (number(payload, 0, 8), number(payload, 8, 2));
+        let flags = number(payload, 10, 1);
+        let limit = (number(payload, 11, 4) % 4_294_967_296) as u32;
+        let remaining = (number(payload, 15, 4) % 4_294_967_296) as u32;
+        let (reset_after, retry_after) = (number(payload, 19, 8), number(payload, 27, 8));
+        let after_bucket = from(from(payload, 39), number(payload, 35, 4) as usize);
+        let mut i = 0;
+        while i < self.sent.len() {
+            if self.sent[i].id == id {
+                break;
+            }
+            i += 1;
+        }
+        if i >= self.sent.len() {
+            return None;
+        }
+        let request = self.sent.remove(i);
+        if status == 429 && flags / 16 % 2 == 1 {
+            self.global.block(self.now, retry_after);
+        }
+        if let Some(i) = self.find_route(&request.route) {
+            let bucket = &mut self.routes[i].bucket;
+            if flags % 8 == 7 {
+                bucket.answered(self.now, limit, remaining, reset_after);
+            } else {
+                bucket.unanswered(self.now);
+            }
+            if status == 429 {
+                bucket.block(self.now, retry_after);
+            }
+        }
+        if status == 429 && request.tries < MAX_TRIES {
+            // It wasn't carried out, so it goes before the others.
+            self.waiting.insert(0, request);
+            return None;
+        }
+        Some(Incoming::Answer { id, status, body: copy(after_bucket) })
+    }
+
+    /// The next thing to look at in what has come so far.
+    fn next(&mut self) -> Option<Incoming> {
+        let input = std::mem::replace(&mut self.input, Vec::new());
+        let mut start = 0;
+        let mut found = None;
+        while start <= input.len() {
+            match frame::decode(&input[start..]) {
+                Decoded::Incomplete => break,
+                Decoded::TooLarge => return Some(Incoming::Failed),
+                Decoded::Frame { kind, payload, taken } => {
+                    start += taken;
+                    match kind {
+                        HELLO => {
+                            if number(&payload, 0, 2) != VERSION {
+                                return Some(Incoming::Failed);
+                            }
+                        }
+                        GATEWAY_EVENT => {
+                            let size = number(&payload, 8, 4) as usize;
+                            let rest = from(&payload, 12);
+                            if size > rest.len() {
+                                return Some(Incoming::Failed);
+                            }
+                            found = Some(Incoming::Event { name: copy(&rest[..size]), data: copy(&rest[size..]) });
+                        }
+                        HTTP_RESULT => found = self.on_result(&payload),
+                        TICK => self.now = number(&payload, 0, 8),
+                        _ => {}
+                    }
+                    if let Some(_) = &found {
+                        break;
+                    }
+                }
+            }
+        }
+        self.input.extend_from_slice(from(&input, start));
+        found
+    }
+
+    /// Waits for the next event or answer, and sends what may be sent.
+    #[unconfined]
+    pub fn wait(&mut self) -> Incoming {
+        loop {
+            if let Err(_) = write_all(&self.start()) {
+                return Incoming::Failed;
+            }
+            if let Some(it) = self.next() {
+                return it;
+            }
+            // The last frames may have had a new time, or room for a request.
+            if let Err(_) = write_all(&self.start()) {
+                return Incoming::Failed;
+            }
+            let mut buffer = [0; 65536];
+            match io::read(INPUT, &mut buffer) {
+                Ok(0) => return Incoming::Stopped,
+                Ok(count) => self.input.extend_from_slice(&buffer[..count]),
+                Err(_) => return Incoming::Failed,
+            }
+        }
+    }
+}
+
+fn is_token_byte(byte: u8) -> bool
+    ensures { result ≡ specs.token_byte byte }
+{
+    if byte >= b'a' && byte <= b'z' || byte >= b'A' && byte <= b'Z' {
+        return true;
+    }
+    byte >= b'0' && byte <= b'9' || byte == b'-' || byte == b'_' || byte == b'='
+}
+
+/// Whether a text is safe in a path. Discord's tokens have only these characters.
+fn is_token(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_token text.now }
+{
+    for &byte in text {
+        if !is_token_byte(byte) {
+            return false;
+        }
+    }
+    text.len() > 0
+}
+
+#[unconfined]
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno> {
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}

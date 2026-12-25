@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "client",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//core/frame",
+        "//core/json",
+        "//core/ratelimit",
+        "//core/snowflake",
+        "@rattle//library/std",
+    ],
+)

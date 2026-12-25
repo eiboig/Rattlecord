@@ -1,0 +1,33 @@
+-- When a request may start, and how its fields are laid out.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.ratelimit.specs use Takes, TakesGlobal
+from Rattle.ratelimit.types use Bucket, Global
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- A request starts only if its route's bucket and, unless it is exempt, the bot's global limit both count it.
+-- One that doesn't start leaves its bucket as it was.
+abbrev pub Starts : (old_bucket : Bucket) (old_global : Global) (now : ℕ) (is_global : Bool) (bucket : Bucket) (global : Global) → Bool → Type 0
+Starts old_bucket old_global now true bucket global true = Takes old_bucket now bucket true × TakesGlobal old_global now global true
+Starts old_bucket old_global now false bucket global true = Takes old_bucket now bucket true × (global ≡ old_global)
+Starts old_bucket _ _ _ bucket _ false = bucket ≡ old_bucket
+
+-- A text after its size.
+abbrev pub sized : List ℕ → List ℕ
+sized text = let n = length text in [ n / 16777216 % 256, n / 65536 % 256, n / 256 % 256, n % 256 ] ++ text
+
+abbrev pub token_byte : ℕ → Bool
+token_byte byte =
+    ((leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90)) || ((leb 48 byte && leb byte 57) || (eqb byte 45 || (eqb byte 95 || eqb byte 61)))
+
+abbrev pub all_token : List ℕ → Bool
+all_token [] = true
+all_token (byte ∷ rest) = token_byte byte && all_token rest
+
+-- Letters, digits, `-`, `_` and `=`, so it can't leave its place in a path.
+abbrev pub is_token : List ℕ → Bool
+is_token text = all_token text && ltb 0 (length text)
