@@ -14,6 +14,57 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md) describes the pipe. Any language can sit on either side of it.
 
+## Run the example
+
+You need a bot token from Discord's [developer portal](https://discord.com/developers/applications), and the bot has to be in one of your servers with the `applications.commands` scope.
+
+`scripts/package.sh` builds the image. Then `/ping` and `/echo` work with
+
+```sh
+docker run --rm -e DISCORD_TOKEN rattlecord:0.1.0
+```
+
+It runs without Docker too: `DISCORD_TOKEN=... ./rattlecord-edge ./slash_bot`.
+
+| Variable | Meaning |
+|---|---|
+| `DISCORD_TOKEN` | The bot's token. The edge keeps it, and your bot never sees it. |
+| `DISCORD_INTENTS` | Which events Discord sends, as [a number](https://discord.com/developers/docs/events/gateway#gateway-intents). The default is 1, for servers and slash commands. The ping bot reads messages, so it needs 33281, and the Message Content intent turned on in the portal. |
+| `RUST_LOG` | What the edge logs, such as `info` |
+
+## Write a bot
+
+Rattle's syntax is close to Rust's, so a bot looks like this:
+
+```rust
+let mut client = Client::new();
+loop {
+    match client.wait() {
+        Incoming::Event { name, data } => {
+            let Some(event) = json::parse(&data) else { continue };
+            match events::read(&name, &event) {
+                Event::Ready(it) => { client.set_commands(it.application, &slash::commands(&my_commands())); }
+                Event::InteractionCreate(it) => { client.reply(it.id, &it.token, &slash::reply(b"pong", false)); }
+                _ => {}
+            }
+        }
+        Incoming::Answer { id, status, body } => { /* what Discord said to a request */ }
+        Incoming::Stopped => return 0,
+        Incoming::Failed => return 1,
+    }
+}
+```
+
+Copy `examples/slash_bot`, which is a whole one, to a new folder in `examples/`, and build it with `bazel build //examples/your_bot`. To ship it, put it in place of the example: `FROM rattlecord:0.1.0`, and then `COPY your_bot /core`.
+
+| Crate | What it is for |
+|---|---|
+| `client` | Waits for events, and sends requests when the rate limits allow. `send` makes any request that has no function of its own. |
+| `slash` | Declares commands, reads their options, and makes answers. An answer notifies nobody, whatever mentions are in its text. |
+| `events` | Events as types. Any other event is still there as JSON. |
+| `json` | Reads and writes JSON |
+| `permissions`, `snowflake` | Works out permissions, and reads and writes IDs |
+
 ## Status
 
 `bazel build //...` passes, so Rattle has proved every crate here to keep its contracts. No crate is marked unproved.
@@ -22,11 +73,13 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 |---|---|---|---|
 | Snowflake IDs | `parse` gives an ID for exactly the texts that `print` writes, and `created_at` is right | IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | matches Twilight |
 | Permissions | computes exactly what the specification says | owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | matches Twilight |
-| Rate limits | each step does what the specification says | at most 50 requests start in any one second. There is no theorem yet for a whole window of one bucket | only in the ping bot |
+| Rate limits | each step does what the specification says, and a request starts only if both limits count it | at most 50 requests start in any one second, and a bucket's window never has more than its limit | no 429 in a flood, against a stand-in that enforces limits |
 | Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
-| JSON | `parse` computes exactly what the specification says, and never panics. **Not** that it always ends, nor anything about what `write_text` writes | `parse` takes exactly the texts of [the grammar](core/json/specs/Grammar.antt) with at most 64 levels, and gives the value that they spell. A number's and a string's own characters are defined by the reader's rules, not by separate ones | matches `serde_json` |
+| JSON | `parse` and `write` compute exactly what the specification says, and never panic. **Not** that they always end | `parse` takes exactly the texts of [the grammar](core/json/specs/Grammar.antt) with at most 64 levels, and gives the value that they spell. What `write` writes reads back as the same value. A number's and a string's own characters are defined by the reader's rules, not by separate ones | matches `serde_json` |
 | Typed events | `READY`, `GUILD_CREATE`, `MESSAGE_CREATE` and `INTERACTION_CREATE`: each field is the one at its place in the JSON, and an event stays raw only if its name is another or a needed field is missing | none | matches Twilight, on events in the documented shapes |
-| `examples/ping_bot` | no overflow and no index out of bounds, on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
+| Slash commands | each body is the JSON of the value in the specification, and `option` finds the right one | every body reads back as that value, whatever the texts in it | through the edge |
+| Client | a request starts only as the rate limits say, and a token can't lead to another path. **Not** that it takes frames apart rightly, or that each request is sent once | none | through the edge, with retries after a 429 |
+| Example bots | no overflow and no index out of bounds, on any input | none | through the edge, against a stand-in for Discord |
 | Edge | nothing, since it is Rust | | against a stand-in for Discord |
 
 ## Building
@@ -41,21 +94,16 @@ scripts/toolchain.sh          # the whole compiler: about 5 hours on 4 cores wit
 bazel build //...             # verifies the Rattle code
 ```
 
-The edge needs only Rust.
+`scripts/test.sh` verifies everything and runs all tests, and `scripts/package.sh` puts the programs and the image together. The edge alone needs only Rust: `cd edge && cargo test`.
 
-```sh
-cd edge && cargo test                              # with a small core in Rust
-RATTLECORD_CORE=/path/to/ping_bot cargo test       # with the Rattle one
-DISCORD_TOKEN=... cargo run --release --bin rattlecord-edge -- ../bazel-bin/examples/ping_bot/ping_bot
-```
+`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight), and its JSON reader with `serde_json`. Most tests use tens of thousands of random cases, and those of the typed events a few written ones.
 
-The ping bot needs the Message Content intent, which you turn on in Discord's developer portal.
+## What is missing
 
-`oracle/` compares the core with [Twilight](https://github.com/twilight-rs/twilight), and its JSON reader with `serde_json`, once the probe is built. Most tests use tens of thousands of random cases, and those of the typed events a few written ones.
-
-```sh
-cd oracle && RATTLECORD_PROBE=$PWD/../bazel-bin/oracle/probe/probe cargo test
-```
+- One shard only, so a bot can be in at most 2,500 servers.
+- Roles, channels and most events have no types yet.
+- Files, voice, autocomplete, buttons and forms have no helpers. A bot can still answer them with its own JSON.
+- Routes that share one of Discord's buckets are counted apart, so they can meet a 429. The client then waits and sends again.
 
 ## What a proof won't cover
 

@@ -69,7 +69,7 @@ fn event_frame(text: &str) -> Result<Option<ToCore>> {
 /// Discord gives seconds with a fraction. This rounds up, so that the core never waits too little.
 fn as_millis(seconds: &str) -> Option<u64> {
     let value: f64 = seconds.trim().parse().ok()?;
-    (value >= 0.0 && value < 1e12).then(|| (value * 1000.0).ceil() as u64)
+    (0.0..1e12).contains(&value).then(|| (value * 1000.0).ceil() as u64)
 }
 
 fn rate_limit<'a>(headers: impl Iterator<Item = (&'a str, &'a [u8])>) -> RateLimit {

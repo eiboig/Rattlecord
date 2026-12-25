@@ -3,3 +3,4 @@
 /MODULE.bazel.lock
 target/
 .env
+/dist/

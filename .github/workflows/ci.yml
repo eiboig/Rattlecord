@@ -1,0 +1,34 @@
+# What runs on each change. The Rattle code itself is verified by verify.yml, since its compiler takes hours to build.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  edge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy
+      - run: cargo test --locked
+        working-directory: edge
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: edge
+  theorems:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RATTLECORD_TOOLCHAIN: ${{ github.workspace }}/../toolchain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ../toolchain
+          key: antt-${{ runner.os }}-${{ hashFiles('RATTLE_COMMIT', 'scripts/toolchain.sh') }}
+      - run: scripts/toolchain.sh antt
+      - run: NO_CACHE=1 scripts/check-lemmas.sh

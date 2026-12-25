@@ -1,0 +1,29 @@
+# Verifies the Rattle code from a clean build, runs every test and packages the result. Start it by hand before
+# a release. It takes about 5 hours on 4 cores with 15 GiB of memory and swap, so a small runner may not finish.
+name: Verify
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The label of an x86-64 Linux runner, best with 32 GiB of memory
+        default: self-hosted
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 1440
+    env:
+      RATTLECORD_TOOLCHAIN: ${{ github.workspace }}/../toolchain
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: scripts/toolchain.sh
+      - run: scripts/test.sh
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rattlecord
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS

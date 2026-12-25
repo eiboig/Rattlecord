@@ -1,0 +1,19 @@
+from Prim.Native.Nat use ℕ
+use std.Bool as bools
+from std.List use List
+pub data Kind : Type 0 where
+  Text : Kind
+  Integer : Kind
+  Bool : Kind
+  User : Kind
+  Channel : Kind
+  Role : Kind
+pub record Parameter : Type 0 where
+  pub kind : Kind
+  pub name : List ℕ
+  pub description : List ℕ
+  pub is_required : bools.Bool
+pub record Command : Type 0 where
+  pub name : List ℕ
+  pub description : List ℕ
+  pub parameters : List Parameter

@@ -51,6 +51,8 @@ for lemmas in "$here"/../core/*/lemmas; do
     types=("Rattle.$crate.types" "$work/$crate-types")
   fi
   uses=("${integers[@]}" Rattle.core.specs "$work/core" "${types[@]}")
+  # slash builds on json, which comes before it.
+  if [ "$crate" = slash ]; then uses+=(Rattle.json.specs "$work/json" Rattle.json.types "$work/json-types"); fi
   # The crate's rule has lemmas/ as specs/Lemmas/ too.
   project "$work/$crate" "${crate}_specs" "${uses[@]}" "Rattle.$crate.specs" "$work/$crate"
   cp -r "$lemmas/../specs" "$work/$crate/src"
