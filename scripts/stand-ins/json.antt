@@ -1,0 +1,32 @@
+from Prim.Native.Nat use ℕ
+use std.Bool as bools
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+mutual
+  pub data Json : Type 0 where
+    Null : Json
+    Bool : bools.Bool → Json
+    Number : List ℕ → Json
+    Text : List ℕ → Json
+    Array : Json-list → Json
+    Object : Member-list → Json
+  pub data Member : Type 0 where
+    make : (name : List ℕ) (value : Json) → Member
+  pub data Json-list : Type 0 where
+    Json-list-nil : Json-list
+    Json-list-cons : Json → Json-list → Json-list
+  pub data Member-list : Type 0 where
+    Member-list-nil : Member-list
+    Member-list-cons : Member → Member-list → Member-list
+abbrev pub Json-list-view : Json-list → List Json
+Json-list-view Json-list-nil = []
+Json-list-view (Json-list-cons it rest) = it ∷ Json-list-view rest
+abbrev pub Json-list-back : List Json → Json-list
+Json-list-back [] = Json-list-nil
+Json-list-back (it ∷ rest) = Json-list-cons it (Json-list-back rest)
+abbrev pub Member-list-view : Member-list → List Member
+Member-list-view Member-list-nil = []
+Member-list-view (Member-list-cons it rest) = it ∷ Member-list-view rest
+abbrev pub Member-list-back : List Member → Member-list
+Member-list-back [] = Member-list-nil
+Member-list-back (it ∷ rest) = Member-list-cons it (Member-list-back rest)

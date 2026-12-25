@@ -3,8 +3,6 @@
 #![targets("x86_64-linux")]
 #![total]
 
-ghost { from native.List use get_elem? };
-
 /// Deeper values are refused, since a proof doesn't rule out running out of stack.
 pub const MAX_DEPTH: u32 = 64;
 
@@ -35,212 +33,276 @@ pub struct Member {
     pub value: Json,
 }
 
-/// A part that was read, and where the text goes on after it.
-#[derive(Drop)]
-struct Read<T> {
-    it: T,
-    end: usize,
+/// The first byte and what follows it.
+fn first(text: &[u8]) -> Option<(u8, &[u8])>
+    ensures { specs.Splits text.now result }
+{
+    if text.len() == 0 { None } else { Some((text[0], &text[1..])) }
 }
 
 /// Reads a whole text, or gives `None` if it isn't one JSON value.
 #[partial]
 #[never_panics]
-pub fn parse(text: &[u8]) -> Option<Json> {
-    let read = value(text, 0, MAX_DEPTH)?;
-    if skip_space(text, read.end) == text.len() { Some(read.it) } else { None }
+pub fn parse(text: &[u8]) -> Option<Json>
+    ensures { result ≡ specs.parse text.now }
+{
+    let (it, rest) = value(text, MAX_DEPTH)?;
+    if skip_space(rest).len() == 0 { Some(it) } else { None }
 }
 
-fn peek(text: &[u8], at: usize) -> Option<u8>
-    ensures value { result ≡ get_elem? text.now at }
-    ensures inside { (byte : _) → result ≡ Some byte → at < length text.now }
+fn skip_space(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_space text.now }
 {
-    if at < text.len() { Some(text[at]) } else { None }
-}
-
-fn skip_space(text: &[u8], start: usize) -> usize
-    ensures { start ≤ result × (start ≤ length text.now → result ≤ length text.now) }
-{
-    let mut at = start;
-    while at < text.len() {
-        let byte = text[at];
+    let mut rest = text;
+    while let Some((byte, after)) = first(rest) {
         if byte != b' ' && byte != b'\n' && byte != b'\r' && byte != b'\t' {
-            return at;
+            return rest;
         }
-        at += 1;
+        rest = after;
     }
-    at
+    rest
 }
 
-#[partial]
-#[never_panics]
-fn literal(text: &[u8], at: usize, word: &[u8], it: Json) -> Option<Read<Json>>
-    requires { at ≤ length text.now }
-    ensures { (read : _) → result ≡ Some read → (read.end ≡ at + length word.now) × read.end ≤ length text.now }
+/// What follows a word that the text has to start with.
+fn after_word<'a>(text: &'a [u8], word: &[u8]) -> Option<&'a [u8]>
+    ensures { specs.Leaves (specs.after_word word.now text.now) result }
+    ensures shorter { (rest : _) → result ≡ Some rest → length rest.now ≤ length text.now }
 {
-    let mut i = 0;
-    while i < word.len() {
-        if text.len() - at <= i || text[at + i] != word[i] {
+    let mut rest = text;
+    for &expected in word {
+        let (byte, after) = first(rest)?;
+        if byte != expected {
             return None;
         }
-        i += 1;
+        rest = after;
     }
-    Some(Read { it, end: at + word.len() })
+    Some(rest)
 }
 
+/// Each reader below gives what it read, and the text after it.
 #[partial]
 #[never_panics]
-fn value(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>>
-    requires { start ≤ length text.now }
-    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+fn value(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures { specs.Gives (specs.value depth text.now) result }
 {
     if depth == 0 {
         return None;
     }
-    let at = skip_space(text, start);
-    match peek(text, at)? {
-        b'n' => literal(text, at, b"null", Json::Null),
-        b't' => literal(text, at, b"true", Json::Bool(true)),
-        b'f' => literal(text, at, b"false", Json::Bool(false)),
-        b'"' => {
-            let read = string(text, at)?;
-            Some(Read { it: Json::Text(read.it), end: read.end })
-        }
-        b'[' => array(text, at + 1, depth - 1),
-        b'{' => object(text, at + 1, depth - 1),
-        _ => number(text, at),
+    let start = skip_space(text);
+    let (byte, rest) = first(start)?;
+    if byte == b'"' {
+        let (it, rest) = string(rest)?;
+        return Some((Json::Text(it), rest));
     }
+    if byte == b'[' {
+        return array(rest, depth - 1);
+    }
+    if byte == b'{' {
+        return object(rest, depth - 1);
+    }
+    if byte == b'n' {
+        let rest = after_word(rest, b"ull")?;
+        return Some((Json::Null, rest));
+    }
+    if byte == b't' {
+        let rest = after_word(rest, b"rue")?;
+        return Some((Json::Bool(true), rest));
+    }
+    if byte == b'f' {
+        let rest = after_word(rest, b"alse")?;
+        return Some((Json::Bool(false), rest));
+    }
+    let (it, rest) = number(start)?;
+    Some((Json::Number(it), rest))
 }
 
+/// What follows a `[`.
 #[partial]
 #[never_panics]
-fn array(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>>
-    requires { start ≤ length text.now }
-    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+fn array(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures { specs.Gives (specs.array depth text.now) result }
 {
     let mut items = Vec::new();
-    let mut at = skip_space(text, start);
-    if peek(text, at)? == b']' {
-        return Some(Read { it: Json::Array(items), end: at + 1 });
+    let (byte, after) = first(skip_space(text))?;
+    if byte == b']' {
+        return Some((Json::Array(items), after));
     }
+    let mut rest = text;
     loop {
-        let read = value(text, at, depth)?;
-        items.push(read.it);
-        at = skip_space(text, read.end);
-        match peek(text, at)? {
-            b',' => at += 1,
-            b']' => return Some(Read { it: Json::Array(items), end: at + 1 }),
-            _ => return None,
+        let (it, after_it) = value(rest, depth)?;
+        items.push(it);
+        let (byte, after) = first(skip_space(after_it))?;
+        if byte == b']' {
+            return Some((Json::Array(items), after));
         }
+        if byte != b',' {
+            return None;
+        }
+        rest = after;
     }
 }
 
+/// What follows a `{`.
 #[partial]
 #[never_panics]
-fn object(text: &[u8], start: usize, depth: u32) -> Option<Read<Json>>
-    requires { start ≤ length text.now }
-    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+fn object(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures { specs.Gives (specs.object depth text.now) result }
 {
     let mut members = Vec::new();
-    let mut at = skip_space(text, start);
-    if peek(text, at)? == b'}' {
-        return Some(Read { it: Json::Object(members), end: at + 1 });
+    let (byte, after) = first(skip_space(text))?;
+    if byte == b'}' {
+        return Some((Json::Object(members), after));
     }
+    let mut rest = text;
     loop {
-        at = skip_space(text, at);
-        let name = string(text, at)?;
-        at = skip_space(text, name.end);
-        if peek(text, at)? != b':' {
+        let (it, after_it) = member(rest, depth)?;
+        members.push(it);
+        let (byte, after) = first(skip_space(after_it))?;
+        if byte == b'}' {
+            return Some((Json::Object(members), after));
+        }
+        if byte != b',' {
             return None;
         }
-        let read = value(text, at + 1, depth)?;
-        members.push(Member { name: name.it, value: read.it });
-        at = skip_space(text, read.end);
-        match peek(text, at)? {
-            b',' => at += 1,
-            b'}' => return Some(Read { it: Json::Object(members), end: at + 1 }),
-            _ => return None,
-        }
+        rest = after;
     }
-}
-
-/// Skips digits.
-fn digits(text: &[u8], start: usize) -> usize
-    requires { start ≤ length text.now }
-    ensures { start ≤ result × result ≤ length text.now }
-{
-    let mut at = start;
-    while at < text.len() && text[at] >= b'0' && text[at] <= b'9' {
-        at += 1;
-    }
-    at
 }
 
 #[partial]
 #[never_panics]
-fn number(text: &[u8], start: usize) -> Option<Read<Json>>
-    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+fn member(text: &[u8], depth: u32) -> Option<(Member, &[u8])>
+    ensures { specs.Gives (specs.member depth text.now) result }
 {
-    let mut at = start;
-    if peek(text, at)? == b'-' {
-        at += 1;
-    }
-    let whole = digits(text, at);
-    if whole == at || (text[at] == b'0' && whole - at > 1) {
+    let (quote, rest) = first(skip_space(text))?;
+    if quote != b'"' {
         return None;
     }
-    at = whole;
-    if peek(text, at) == Some(b'.') {
-        let end = digits(text, at + 1);
-        if end == at + 1 {
-            return None;
-        }
-        at = end;
+    let (name, rest) = string(rest)?;
+    let (colon, rest) = first(skip_space(rest))?;
+    if colon != b':' {
+        return None;
     }
-    if let Some(b'e' | b'E') = peek(text, at) {
-        let mut first = at + 1;
-        if let Some(b'+' | b'-') = peek(text, first) {
-            first += 1;
+    let (value, rest) = value(rest, depth)?;
+    Some((Member { name, value }, rest))
+}
+
+/// Moves the digits at the front of a text to `out`.
+fn digits<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> &'a [u8]
+    ensures { (out.new ≡ out.old ++ specs.front_digits text.now) × (result.now ≡ specs.after_digits text.now) }
+{
+    let mut rest = text;
+    while let Some((byte, after)) = first(rest) {
+        if byte < b'0' || byte > b'9' {
+            return rest;
         }
-        let end = digits(text, first);
-        if end == first {
-            return None;
+        out.push(byte);
+        rest = after;
+    }
+    rest
+}
+
+/// The same for a number's part after its dot or its exponent's sign, which needs a digit.
+fn some_digits<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { specs.Leaves (specs.after_some_digits text.now) result }
+    ensures moved { out.new ≡ out.old ++ specs.front_digits text.now }
+{
+    let rest = digits(out, text);
+    let (byte, _) = first(text)?;
+    if byte < b'0' || byte > b'9' { None } else { Some(rest) }
+}
+
+fn number(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures { specs.Gives (specs.number text.now) result }
+{
+    let mut out = Vec::new();
+    let (byte, after) = first(text)?;
+    let mut rest = text;
+    if byte == b'-' {
+        out.push(byte);
+        rest = after;
+    }
+    let (byte, after) = first(rest)?;
+    if byte == b'0' {
+        // Nothing but a dot or an exponent may follow a leading zero.
+        out.push(byte);
+        rest = after;
+        if let Some((next, _)) = first(rest) {
+            if next >= b'0' && next <= b'9' {
+                return None;
+            }
         }
-        at = end;
+    } else {
+        rest = some_digits(&mut out, rest)?;
     }
-    let mut it = Vec::new();
-    for &byte in &text[start..at] {
-        it.push(byte);
+    rest = fraction(&mut out, rest)?;
+    rest = exponent(&mut out, rest)?;
+    Some((out, rest))
+}
+
+fn fraction<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { specs.Moves (specs.fraction text.now) out.old out.new result }
+{
+    let Some((dot, after)) = first(text) else {
+        return Some(text);
+    };
+    if dot != b'.' {
+        return Some(text);
     }
-    Some(Read { it: Json::Number(it), end: at })
+    out.push(dot);
+    some_digits(out, after)
+}
+
+fn exponent<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { specs.Moves (specs.exponent text.now) out.old out.new result }
+{
+    let Some((letter, after)) = first(text) else {
+        return Some(text);
+    };
+    if letter != b'e' && letter != b'E' {
+        return Some(text);
+    }
+    out.push(letter);
+    let (sign, after_sign) = first(after)?;
+    if sign == b'+' || sign == b'-' {
+        out.push(sign);
+        return some_digits(out, after_sign);
+    }
+    some_digits(out, after)
 }
 
 fn hex(byte: u8) -> Option<u32>
-    ensures { (n : _) → result ≡ Some n → n < 16 }
+    ensures { result ≡ specs.hex byte }
+    ensures small { (n : _) → result ≡ Some n → n < 16 }
 {
-    match byte {
-        b'0'..=b'9' => Some((byte - b'0') as u32),
-        b'a'..=b'f' => Some((byte - b'a') as u32 + 10),
-        b'A'..=b'F' => Some((byte - b'A') as u32 + 10),
-        _ => None,
+    if byte >= b'0' && byte <= b'9' {
+        return Some((byte - b'0') as u32);
     }
+    if byte >= b'a' && byte <= b'f' {
+        return Some((byte - b'a') as u32 + 10);
+    }
+    if byte >= b'A' && byte <= b'F' {
+        return Some((byte - b'A') as u32 + 10);
+    }
+    None
 }
 
 /// Four hexadecimal digits.
-fn unit(text: &[u8], at: usize) -> Option<u32>
-    ensures { (n : _) → result ≡ Some n → n < 65536 × at + 4 ≤ length text.now }
+fn unit(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures { specs.Gives (specs.unit text.now) result }
+    ensures small { (it : _) → result ≡ Some it → it.0 < 65536 }
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length text.now }
 {
-    if at > text.len() || text.len() - at < 4 {
-        return None;
-    }
-    let a = hex(text[at])?;
-    let b = hex(text[at + 1])?;
-    let c = hex(text[at + 2])?;
-    let d = hex(text[at + 3])?;
-    Some(a * 4096 + b * 256 + c * 16 + d)
+    let (a, text) = first(text)?;
+    let (b, text) = first(text)?;
+    let (c, text) = first(text)?;
+    let (d, text) = first(text)?;
+    let (a, b, c, d) = (hex(a)?, hex(b)?, hex(c)?, hex(d)?);
+    Some((a * 4096 + b * 256 + c * 16 + d, text))
 }
 
 fn push_utf8(out: &mut Vec<u8>, c: u32)
     requires { c < 1114112 }
+    ensures { out.new ≡ out.old ++ specs.utf8 c }
 {
     if c < 0x80 {
         out.push(c as u8);
@@ -259,56 +321,111 @@ fn push_utf8(out: &mut Vec<u8>, c: u32)
     }
 }
 
-/// Reads a string with its quotes. Half of a surrogate pair is refused.
-fn string(text: &[u8], start: usize) -> Option<Read<Vec<u8>>>
-    ensures { (read : _) → result ≡ Some read → start < read.end × read.end ≤ length text.now }
+/// What a backslash and this byte stand for, except for `u`.
+fn unescape(byte: u8) -> Option<u8>
+    ensures { result ≡ specs.unescape byte }
 {
-    if peek(text, start)? != b'"' {
+    if byte == b'"' || byte == b'\\' || byte == b'/' {
+        return Some(byte);
+    }
+    if byte == b'b' {
+        return Some(8);
+    }
+    if byte == b'f' {
+        return Some(12);
+    }
+    if byte == b'n' {
+        return Some(10);
+    }
+    if byte == b'r' {
+        return Some(13);
+    }
+    if byte == b't' {
+        return Some(9);
+    }
+    None
+}
+
+/// The character of a `\u` escape, whose digits come first. Half of a surrogate pair is refused.
+fn character(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures { specs.Gives (specs.character text.now) result }
+    ensures small { (it : _) → result ≡ Some it → it.0 < 1114112 }
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length text.now }
+{
+    let (high, rest) = unit(text)?;
+    if high < 0xd800 {
+        return Some((high, rest));
+    }
+    if high > 0xdfff {
+        return Some((high, rest));
+    }
+    if high > 0xdbff {
         return None;
     }
+    low_half(high, rest)
+}
+
+/// The character of a surrogate pair whose first half has been read.
+fn low_half(high: u32, text: &[u8]) -> Option<(u32, &[u8])>
+    requires { 55296 ≤ high × high ≤ 56319 }
+    ensures { specs.Gives (specs.low_half high text.now) result }
+    ensures small { (it : _) → result ≡ Some it → it.0 < 1114112 }
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length text.now }
+{
+    let rest = after_word(text, b"\\u")?;
+    let (low, rest) = unit(rest)?;
+    if low < 0xdc00 {
+        return None;
+    }
+    if low > 0xdfff {
+        return None;
+    }
+    Some((0x1_0000 + (high - 0xd800) * 1024 + (low - 0xdc00), rest))
+}
+
+/// Adds what an escape stands for. The text starts after the backslash.
+fn escape<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { specs.Moves (specs.escape text.now) out.old out.new result }
+    ensures shorter { (rest : _) → result ≡ Some rest → length rest.now < length text.now }
+{
+    let (byte, rest) = first(text)?;
+    if byte == b'u' {
+        let (c, rest) = character(rest)?;
+        push_utf8(out, c);
+        return Some(rest);
+    }
+    out.push(unescape(byte)?);
+    Some(rest)
+}
+
+/// Adds the next character of a string.
+fn piece<'a>(out: &mut Vec<u8>, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { specs.Moves (specs.piece text.now) out.old out.new result }
+    ensures shorter { (rest : _) → result ≡ Some rest → length rest.now < length text.now }
+{
+    let (byte, rest) = first(text)?;
+    if byte < 0x20 {
+        return None;
+    }
+    if byte == b'\\' {
+        return escape(out, rest);
+    }
+    out.push(byte);
+    Some(rest)
+}
+
+/// What follows a string's first quote, up to its last one.
+fn string(text: &[u8]) -> Option<(Vec<u8>, &[u8])>
+    ensures { specs.Gives (specs.string text.now) result }
+{
     let mut out = Vec::new();
-    let mut at = start + 1;
+    let mut rest = text;
     loop {
-        let byte = peek(text, at)?;
-        at += 1;
+        let (byte, after) = first(rest)?;
         if byte == b'"' {
-            return Some(Read { it: out, end: at });
+            return Some((out, after));
         }
-        if byte < 0x20 {
-            return None;
-        }
-        if byte != b'\\' {
-            out.push(byte);
-            continue;
-        }
-        let escape = peek(text, at)?;
-        at += 1;
-        match escape {
-            b'"' | b'\\' | b'/' => out.push(escape),
-            b'b' => out.push(8),
-            b'f' => out.push(12),
-            b'n' => out.push(10),
-            b'r' => out.push(13),
-            b't' => out.push(9),
-            b'u' => {
-                let high = unit(text, at)?;
-                at += 4;
-                if high < 0xd800 || high > 0xdfff {
-                    push_utf8(&mut out, high);
-                } else {
-                    if high > 0xdbff || peek(text, at)? != b'\\' || peek(text, at + 1)? != b'u' {
-                        return None;
-                    }
-                    let low = unit(text, at + 2)?;
-                    if low < 0xdc00 || low > 0xdfff {
-                        return None;
-                    }
-                    at += 6;
-                    push_utf8(&mut out, 0x1_0000 + (high - 0xd800) * 1024 + (low - 0xdc00));
-                }
-            }
-            _ => return None,
-        }
+        rest = piece(&mut out, rest)?;
     }
 }
 

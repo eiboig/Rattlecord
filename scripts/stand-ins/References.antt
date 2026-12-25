@@ -1,0 +1,2 @@
+pub record RefValue (A : Type 0) : Type 0 where
+  pub now : A

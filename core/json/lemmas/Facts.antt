@@ -1,0 +1,395 @@
+-- The readers always leave less text than they get, so their fuel never runs out.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.specs use
+    Gives, Moves,
+    after_colon, after_digits, after_item, after_mark, after_some_digits, after_space, after_word, and_then, array_by,
+    character, closed_or, escape, exponent, fraction, front_digits, is_digit, is_space, items, items_within, low_half,
+    member_by, member_from, number, object_by, piece, prepend, prepend_all, sequence, signed,
+    starts_with_digit, string, string_within, unescape, unit, unsigned, utf8, hex, value, value_from, whole
+from Rattle.json.types use Bool as Boolean, Json, Member, Null, Number, Text, make
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What is left, if anything was read, is shorter than `n`.
+abbrev pub Below : {A : Type 0} → ℕ → Option (A × List ℕ) → Type 0
+Below _ None = Unit {0}
+Below n (Some it) = length it.1 < n
+
+abbrev pub LeftBelow : ℕ → Option (List ℕ) → Type 0
+LeftBelow _ None = Unit {0}
+LeftBelow n (Some rest) = length rest < n
+
+weaker : {A : Type 0} (m n : ℕ) (it : Option (A × List ℕ)) → m ≤ n → Below m it → Below n it
+weaker _ _ None _ _ = tt
+weaker m n (Some it) h below = omega only (h, below)
+
+-- ---- One step after another
+
+next_below : {A B : Type 0} (n : ℕ) (it : Option A) (next : A → Option (B × List ℕ))
+    → ((a : A) → it ≡ Some a → Below n (next a)) → Below n (and_then it next)
+next_below _ None _ _ = tt
+next_below _ (Some a) _ h = h a refl
+
+-- The same after a reader, whose rest is shorter already.
+after_below : {A B : Type 0} (m n : ℕ) (it : Option (A × List ℕ)) (next : A × List ℕ → Option (B × List ℕ))
+    → Below m it → ((a : A × List ℕ) → length a.1 < m → Below n (next a)) → Below n (and_then it next)
+after_below _ _ None _ _ _ = tt
+after_below _ _ (Some a) _ below h = h a below
+
+cond_below : {A : Type 0} (n : ℕ) (c : Bool) (a b : Option (A × List ℕ)) → Below n a → Below n b → Below n (cond c a b)
+cond_below _ true _ _ h _ = h
+cond_below _ false _ _ _ h = h
+
+left_below : (n : ℕ) (c : Bool) (a b : Option (List ℕ)) → LeftBelow n a → LeftBelow n b → LeftBelow n (cond c a b)
+left_below _ true _ _ h _ = h
+left_below _ false _ _ _ h = h
+
+pub same_next : {A B : Type 0} (it : Option A) (f g : A → Option B)
+    → ((a : A) → it ≡ Some a → f a ≡ g a) → and_then it f ≡ and_then it g
+same_next None _ _ _ = refl
+same_next (Some a) _ _ h = h a refl
+
+below_some : {A : Type 0} (n : ℕ) (it : Option (A × List ℕ)) (a : A × List ℕ) → Below n it → it ≡ Some a → length a.1 < n
+below_some n None a _ is = cc only is
+below_some n (Some b) a below is = let same : length b.1 ≡ length a.1 = cc only is in omega only (same, below)
+
+-- ---- Small parts
+
+pub space_shrinks : (text : List ℕ) → length (after_space text) ≤ length text
+space_shrinks [] = omega
+space_shrinks (byte ∷ rest) = grind (space_shrinks rest)
+
+pub digits_shrink : (text : List ℕ) → length (after_digits text) ≤ length text
+digits_shrink [] = omega
+digits_shrink (byte ∷ rest) = grind (digits_shrink rest)
+
+pub word_shrinks : (word text : List ℕ) → LeftBelow (suc (length text)) (after_word word text)
+word_shrinks [] text = omega
+word_shrinks (_ ∷ _) [] = tt
+word_shrinks (expected ∷ word) (byte ∷ rest) = go (after_word word rest) (word_shrinks word rest)
+  where
+    longer : (it : Option (List ℕ)) → LeftBelow (suc (length rest)) it → LeftBelow (suc (length (byte ∷ rest))) it
+    longer None _ = tt
+    longer (Some _) h = omega only h
+    go : (it : Option (List ℕ)) → LeftBelow (suc (length rest)) it → LeftBelow (suc (length (byte ∷ rest))) (cond (eqb byte expected) it None)
+    go it h = left_below (suc (length (byte ∷ rest))) (eqb byte expected) it None (longer it h) tt
+
+-- ---- Numbers
+
+mark_shrinks : (mark text : List ℕ) → Below (length text) (after_mark mark text)
+mark_shrinks _ [] = tt
+mark_shrinks mark (byte ∷ rest) = go (is_digit byte) refl
+  where
+    go : (c : Bool) → is_digit byte ≡ c
+        → Below (length (byte ∷ rest)) (cond c (Some (mark ++ front_digits (byte ∷ rest), after_digits (byte ∷ rest))) None)
+    go false _ = tt
+    go true is =
+        let same : after_digits (byte ∷ rest) ≡ after_digits rest = ap (λ c. cond c (after_digits rest) (byte ∷ rest)) is in
+        omega only (ap length same, digits_shrink rest)
+
+fraction_shrinks : (text : List ℕ) → Below (suc (length text)) (fraction text)
+fraction_shrinks [] = omega
+fraction_shrinks (byte ∷ rest) =
+    cond_below (suc (length (byte ∷ rest))) (eqb byte 46) (after_mark [ byte ] rest) (Some ([], byte ∷ rest))
+      (weaker (length rest) (suc (length (byte ∷ rest))) (after_mark [ byte ] rest) omega (mark_shrinks [ byte ] rest)) omega
+
+signed_shrinks : (letter : ℕ) (text : List ℕ) → Below (length text) (signed letter text)
+signed_shrinks _ [] = tt
+signed_shrinks letter (byte ∷ rest) =
+    cond_below (length (byte ∷ rest)) (eqb byte 43 || eqb byte 45) (after_mark [ letter, byte ] rest) (after_mark [ letter ] (byte ∷ rest))
+      (weaker (length rest) (length (byte ∷ rest)) (after_mark [ letter, byte ] rest) omega (mark_shrinks [ letter, byte ] rest))
+      (mark_shrinks [ letter ] (byte ∷ rest))
+
+exponent_shrinks : (text : List ℕ) → Below (suc (length text)) (exponent text)
+exponent_shrinks [] = omega
+exponent_shrinks (byte ∷ rest) =
+    cond_below (suc (length (byte ∷ rest))) (eqb byte 101 || eqb byte 69) (signed byte rest) (Some ([], byte ∷ rest))
+      (weaker (length rest) (suc (length (byte ∷ rest))) (signed byte rest) omega (signed_shrinks byte rest)) omega
+
+whole_shrinks : (text : List ℕ) → Below (length text) (whole text)
+whole_shrinks [] = tt
+whole_shrinks (byte ∷ rest) =
+    cond_below (length (byte ∷ rest)) (eqb byte 48) (cond (starts_with_digit rest) None (Some ([ byte ], rest))) (after_mark [] (byte ∷ rest))
+      (cond_below (length (byte ∷ rest)) (starts_with_digit rest) None (Some ([ byte ], rest)) tt omega)
+      (mark_shrinks [] (byte ∷ rest))
+
+unsigned_shrinks : (sign text : List ℕ) → Below (length text) (unsigned sign text)
+unsigned_shrinks sign text =
+    after_below (length text) (length text) (whole text) _ (whole_shrinks text) (λ a small.
+      after_below (suc (length a.1)) (length text) (fraction a.1) _ (fraction_shrinks a.1) (λ b less.
+        after_below (suc (length b.1)) (length text) (exponent b.1) _ (exponent_shrinks b.1) (λ c least.
+          omega only (small, less, least))))
+
+pub number_shrinks : (text : List ℕ) → Below (length text) (number text)
+number_shrinks [] = tt
+number_shrinks (byte ∷ rest) =
+    cond_below (length (byte ∷ rest)) (eqb byte 45) (unsigned [ byte ] rest) (unsigned [] (byte ∷ rest))
+      (weaker (length rest) (length (byte ∷ rest)) (unsigned [ byte ] rest) omega (unsigned_shrinks [ byte ] rest))
+      (unsigned_shrinks [] (byte ∷ rest))
+
+-- ---- Strings
+
+pub unit_shrinks : (text : List ℕ) → Below (length text) (unit text)
+unit_shrinks [] = tt
+unit_shrinks (_ ∷ []) = tt
+unit_shrinks (_ ∷ _ ∷ []) = tt
+unit_shrinks (_ ∷ _ ∷ _ ∷ []) = tt
+unit_shrinks (p ∷ q ∷ r ∷ s ∷ rest) =
+    let n : ℕ = length (p ∷ q ∷ r ∷ s ∷ rest) in
+    next_below n (hex p) _ (λ _ _. next_below n (hex q) _ (λ _ _. next_below n (hex r) _ (λ _ _. next_below n (hex s) _ (λ _ _. omega))))
+
+low_half_shrinks : (high : ℕ) (text : List ℕ) → Below (length text) (low_half high text)
+low_half_shrinks high text = go (after_word [ 92, 117 ] text) (word_shrinks [ 92, 117 ] text)
+  where
+    go : (it : Option (List ℕ)) → LeftBelow (suc (length text)) it
+        → Below (length text) (and_then it λ after. and_then (unit after) λ low.
+            cond (ltb low.0 56320 || ltb 57343 low.0) None (Some (65536 + (high - 55296) * 1024 + (low.0 - 56320), low.1)))
+    go None _ = tt
+    go (Some after) small =
+        after_below (length after) (length text) (unit after) _ (unit_shrinks after) (λ low less.
+          cond_below (length text) (ltb low.0 56320 || ltb 57343 low.0) None _ tt (omega only (small, less)))
+
+pub character_shrinks : (text : List ℕ) → Below (length text) (character text)
+character_shrinks text =
+    after_below (length text) (length text) (unit text) _ (unit_shrinks text) (λ high less.
+      cond_below (length text) (ltb high.0 55296 || ltb 57343 high.0) (Some high) _ less
+        (cond_below (length text) (ltb 56319 high.0) None (low_half high.0 high.1) tt
+          (weaker (length high.1) (length text) (low_half high.0 high.1) (omega only less) (low_half_shrinks high.0 high.1))))
+
+escape_shrinks : (text : List ℕ) → Below (length text) (escape text)
+escape_shrinks [] = tt
+escape_shrinks (byte ∷ rest) =
+    let n : ℕ = length (byte ∷ rest) in
+    cond_below n (eqb byte 117) (and_then (character rest) λ it. Some (utf8 it.0, it.1)) (and_then (unescape byte) λ it. Some ([ it ], rest))
+      (after_below (length rest) n (character rest) _ (character_shrinks rest) (λ _ less. omega only less))
+      (next_below n (unescape byte) _ (λ _ _. omega))
+
+pub piece_shrinks : (text : List ℕ) → Below (length text) (piece text)
+piece_shrinks [] = tt
+piece_shrinks (byte ∷ rest) =
+    let n : ℕ = length (byte ∷ rest) in
+    cond_below n (ltb byte 32) None (cond (eqb byte 92) (escape rest) (Some ([ byte ], rest))) tt
+      (cond_below n (eqb byte 92) (escape rest) (Some ([ byte ], rest))
+        (weaker (length rest) n (escape rest) omega (escape_shrinks rest)) omega)
+
+string_fuel : (fuel other : ℕ) (text : List ℕ) → length text ≤ fuel → length text ≤ other
+    → string_within fuel text ≡ string_within other text
+string_fuel zero zero _ _ _ = refl
+string_fuel zero (suc _) [] _ _ = refl
+string_fuel (suc _) zero [] _ _ = refl
+string_fuel zero (suc _) (_ ∷ _) h _ = absurd (omega only h)
+string_fuel (suc _) zero (_ ∷ _) _ h = absurd (omega only h)
+string_fuel (suc _) (suc _) [] _ _ = refl
+string_fuel (suc fuel) (suc other) (byte ∷ rest) h k =
+    ap (cond (eqb byte 34) (Some ([], rest)))
+      (same_next (piece (byte ∷ rest)) (λ it. prepend it.0 (string_within fuel it.1)) (λ it. prepend it.0 (string_within other it.1)) (λ it is.
+        let less : length it.1 < length (byte ∷ rest) = below_some (length (byte ∷ rest)) (piece (byte ∷ rest)) it (piece_shrinks (byte ∷ rest)) is in
+        ap (prepend it.0) (string_fuel fuel other it.1 (omega only (less, h)) (omega only (less, k)))))
+
+-- One turn of the reader's loop.
+pub string_step : (byte : ℕ) (rest : List ℕ)
+    → string (byte ∷ rest) ≡ cond (eqb byte 34) (Some ([], rest)) (and_then (piece (byte ∷ rest)) λ it. prepend it.0 (string it.1))
+string_step byte rest =
+    ap (cond (eqb byte 34) (Some ([], rest)))
+      (same_next (piece (byte ∷ rest)) (λ it. prepend it.0 (string_within (length rest) it.1)) (λ it. prepend it.0 (string it.1)) (λ it is.
+        let less : length it.1 < length (byte ∷ rest) = below_some (length (byte ∷ rest)) (piece (byte ∷ rest)) it (piece_shrinks (byte ∷ rest)) is in
+        ap (prepend it.0) (string_fuel (length rest) (length it.1) it.1 (omega only less) omega)))
+
+-- A buffer grows by one piece.
+pub string_turn : (out moved rest text : List ℕ) (byte : ℕ) (after : List ℕ)
+    → text ≡ byte ∷ after → eqb byte 34 ≡ false → piece text ≡ Some (moved, rest)
+    → prepend (out ++ moved) (string rest) ≡ prepend out (string text)
+string_turn out moved rest text byte after is other read =
+    let joined : prepend (out ++ moved) (string rest) ≡ prepend out (prepend moved (string rest)) = go (string rest) in
+    let next : and_then (piece (byte ∷ after)) (λ it. prepend it.0 (string it.1)) ≡ prepend moved (string rest) =
+      ap (λ it. and_then it (λ it. prepend it.0 (string it.1))) (sym (ap piece is) ∙ read) in
+    let step : string (byte ∷ after) ≡ prepend moved (string rest) =
+      string_step byte after
+      ∙ ap (λ c. cond c (Some ([], after)) (and_then (piece (byte ∷ after)) λ it. prepend it.0 (string it.1))) other
+      ∙ next in
+    joined ∙ ap (prepend out) (sym (ap string is ∙ step))
+  where
+    go : (it : Option (List ℕ × List ℕ)) → prepend (out ++ moved) it ≡ prepend out (prepend moved it)
+    go None = refl
+    go (Some it) = ap (λ all. Some (all, it.1)) (append_assoc out moved it.0)
+
+string_within_shrinks : (fuel : ℕ) (text : List ℕ) → Below (length text) (string_within fuel text)
+string_within_shrinks zero _ = tt
+string_within_shrinks (suc _) [] = tt
+string_within_shrinks (suc fuel) (byte ∷ rest) =
+    let n : ℕ = length (byte ∷ rest) in
+    cond_below n (eqb byte 34) (Some ([], rest)) (and_then (piece (byte ∷ rest)) λ it. prepend it.0 (string_within fuel it.1)) omega
+      (after_below n n (piece (byte ∷ rest)) _ (piece_shrinks (byte ∷ rest)) (λ it less.
+        after_below (length it.1) n (string_within fuel it.1) _ (string_within_shrinks fuel it.1) (λ _ least. omega only (less, least))))
+
+pub string_shrinks : (text : List ℕ) → Below (length text) (string text)
+string_shrinks text = string_within_shrinks (length text) text
+
+-- ---- Items
+
+mod _ {A : Type 0} (read : List ℕ → Option (A × List ℕ)) (shrinks : (text : List ℕ) → Below (length text) (read text)) (close : ℕ) where
+  same_after : (f g : List ℕ → Option (List A × List ℕ)) (it : A) (text : List ℕ)
+      → ((rest : List ℕ) → length rest < length text → f rest ≡ g rest)
+      → after_item close f it text ≡ after_item close g it text
+  same_after _ _ _ [] _ = refl
+  same_after f g it (byte ∷ rest) h =
+      ap (λ more. cond (eqb byte close) (Some ([ it ], rest)) (cond (eqb byte 44) (prepend_all [ it ] more) None)) (h rest omega)
+
+  items_fuel : (fuel other : ℕ) (text : List ℕ) → length text ≤ fuel → length text ≤ other
+      → items_within read close fuel text ≡ items_within read close other text
+  items_fuel zero zero _ _ _ = refl
+  items_fuel zero (suc other) text h _ = go (read text) (shrinks text)
+    where
+      go : (it : Option (A × List ℕ)) → Below (length text) it
+          → None ≡ and_then it λ it. after_item close (items_within read close other) it.0 (after_space it.1)
+      go None _ = refl
+      go (Some _) less = absurd (omega only (h, less))
+  items_fuel (suc fuel) zero text _ h = go (read text) (shrinks text)
+    where
+      go : (it : Option (A × List ℕ)) → Below (length text) it
+          → and_then it (λ it. after_item close (items_within read close fuel) it.0 (after_space it.1)) ≡ None
+      go None _ = refl
+      go (Some _) less = absurd (omega only (h, less))
+  items_fuel (suc fuel) (suc other) text h k =
+      same_next (read text) _ _ (λ it is.
+        let less : length it.1 < length text = below_some (length text) (read text) it (shrinks text) is in
+        same_after (items_within read close fuel) (items_within read close other) it.0 (after_space it.1) (λ rest least.
+          items_fuel fuel other rest (omega only (h, less, least, space_shrinks it.1)) (omega only (k, less, least, space_shrinks it.1))))
+
+  pub items_step : (text : List ℕ)
+      → items read close text ≡ and_then (read text) λ it. after_item close (items read close) it.0 (after_space it.1)
+  items_step text =
+      items_fuel (length text) (suc (length text)) text omega omega
+      ∙ same_next (read text) _ _ (λ it is.
+          let less : length it.1 < length text = below_some (length text) (read text) it (shrinks text) is in
+          same_after (items_within read close (length text)) (items read close) it.0 (after_space it.1) (λ rest least.
+            items_fuel (length text) (length rest) rest (omega only (less, least, space_shrinks it.1)) omega))
+
+  -- The list grows by one item, which a comma follows.
+  pub items_turn : (front : List A) (it : A) (text left rest : List ℕ) (byte : ℕ)
+      → read text ≡ Some (it, left) → after_space left ≡ byte ∷ rest → eqb byte close ≡ false → byte ≡ 44
+      → prepend_all (front ++ [ it ]) (items read close rest) ≡ prepend_all front (items read close text)
+  items_turn front it text left rest byte is after other comma =
+      go (items read close rest) ∙ ap (prepend_all front) (sym (
+        items_step text
+        ∙ ap (λ got. and_then got λ it. after_item close (items read close) it.0 (after_space it.1)) is
+        ∙ ap (after_item close (items read close) it) after
+        ∙ ap (λ c. cond c (Some ([ it ], rest)) (cond (eqb byte 44) (prepend_all [ it ] (items read close rest)) None)) other
+        ∙ ap (λ b. cond (eqb b 44) (prepend_all [ it ] (items read close rest)) None) comma))
+    where
+      go : (more : Option (List A × List ℕ)) → prepend_all (front ++ [ it ]) more ≡ prepend_all front (prepend_all [ it ] more)
+      go None = refl
+      go (Some more) = ap (λ all. Some (all, more.1)) (append_assoc front [ it ] more.0)
+
+  after_item_shrinks : (more : List ℕ → Option (List A × List ℕ)) (it : A) (text : List ℕ)
+      → ((rest : List ℕ) → Below (length rest) (more rest))
+      → Below (length text) (after_item close more it text)
+  after_item_shrinks _ _ [] _ = tt
+  after_item_shrinks more it (byte ∷ rest) h =
+      let n : ℕ = length (byte ∷ rest) in
+      cond_below n (eqb byte close) (Some ([ it ], rest)) (cond (eqb byte 44) (prepend_all [ it ] (more rest)) None) omega
+        (cond_below n (eqb byte 44) (prepend_all [ it ] (more rest)) None
+          (after_below (length rest) n (more rest) _ (h rest) (λ _ less. omega only less)) tt)
+
+  items_within_shrinks : (fuel : ℕ) (text : List ℕ) → Below (length text) (items_within read close fuel text)
+  items_within_shrinks zero _ = tt
+  items_within_shrinks (suc fuel) text =
+      after_below (length text) (length text) (read text) _ (shrinks text) (λ it less.
+        weaker (length (after_space it.1)) (length text) (after_item close (items_within read close fuel) it.0 (after_space it.1))
+          (omega only (less, space_shrinks it.1))
+          (after_item_shrinks (items_within read close fuel) it.0 (after_space it.1) (items_within_shrinks fuel)))
+
+  pub sequence_shrinks : (text : List ℕ) → Below (length text) (sequence read close text)
+  sequence_shrinks text = go (after_space text) (space_shrinks text)
+    where
+      go : (after : List ℕ) → length after ≤ length text → Below (length text) (closed_or close (items read close text) after)
+      go [] _ = tt
+      go (byte ∷ rest) h =
+          cond_below (length text) (eqb byte close) (Some ([], rest)) (items read close text) (omega only h)
+            (items_within_shrinks (length text) text)
+
+mod _ (read : List ℕ → Option (Json × List ℕ)) (shrinks : (text : List ℕ) → Below (length text) (read text)) where
+  colon_shrinks : (name text : List ℕ) → Below (length text) (after_colon read name text)
+  colon_shrinks _ [] = tt
+  colon_shrinks name (byte ∷ rest) =
+      cond_below (length (byte ∷ rest)) (eqb byte 58) (and_then (read rest) λ it. Some (make name it.0, it.1)) None
+        (after_below (length rest) (length (byte ∷ rest)) (read rest) _ (shrinks rest) (λ _ less. omega only less)) tt
+
+  member_from_shrinks : (text : List ℕ) → Below (length text) (member_from read text)
+  member_from_shrinks [] = tt
+  member_from_shrinks (byte ∷ rest) =
+      let n : ℕ = length (byte ∷ rest) in
+      cond_below n (eqb byte 34) (and_then (string rest) λ name. after_colon read name.0 (after_space name.1)) None
+        (after_below (length rest) n (string rest) _ (string_shrinks rest) (λ name less.
+          weaker (length (after_space name.1)) n (after_colon read name.0 (after_space name.1))
+            (omega only (less, space_shrinks name.1)) (colon_shrinks name.0 (after_space name.1)))) tt
+
+  pub member_by_shrinks : (text : List ℕ) → Below (length text) (member_by read text)
+  member_by_shrinks text =
+      weaker (length (after_space text)) (length text) (member_from read (after_space text)) (space_shrinks text)
+        (member_from_shrinks (after_space text))
+
+  word_below : (n : ℕ) (word rest : List ℕ) (it : Json) → length rest < n
+      → Below n (and_then (after_word word rest) λ left. Some (it, left))
+  word_below n word rest it h = go (after_word word rest) (word_shrinks word rest)
+    where
+      go : (left : Option (List ℕ)) → LeftBelow (suc (length rest)) left → Below n (and_then left λ left. Some (it, left))
+      go None _ = tt
+      go (Some _) less = omega only (h, less)
+
+  value_from_shrinks : (text : List ℕ) → Below (length text) (value_from read text)
+  value_from_shrinks [] = tt
+  value_from_shrinks (byte ∷ rest) =
+      let n : ℕ = length (byte ∷ rest) in
+      let a_text : Option (Json × List ℕ) = and_then (string rest) λ it. Some (Text it.0, it.1) in
+      let a_null : Option (Json × List ℕ) = and_then (after_word [ 117, 108, 108 ] rest) λ it. Some (Null, it) in
+      let a_true : Option (Json × List ℕ) = and_then (after_word [ 114, 117, 101 ] rest) λ it. Some (Boolean true, it) in
+      let a_false : Option (Json × List ℕ) = and_then (after_word [ 97, 108, 115, 101 ] rest) λ it. Some (Boolean false, it) in
+      let a_number : Option (Json × List ℕ) = and_then (number (byte ∷ rest)) λ it. Some (Number it.0, it.1) in
+      let from_f = cond (eqb byte 102) a_false a_number in
+      let from_t = cond (eqb byte 116) a_true from_f in
+      let from_n = cond (eqb byte 110) a_null from_t in
+      let from_object = cond (eqb byte 123) (object_by read rest) from_n in
+      let from_array = cond (eqb byte 91) (array_by read rest) from_object in
+      cond_below n (eqb byte 34) a_text from_array (after_below (length rest) n (string rest) _ (string_shrinks rest) (λ _ less. omega only less))
+        (cond_below n (eqb byte 91) (array_by read rest) from_object
+          (after_below (length rest) n (sequence read 93 rest) _ (sequence_shrinks read shrinks 93 rest) (λ _ less. omega only less))
+          (cond_below n (eqb byte 123) (object_by read rest) from_n
+            (after_below (length rest) n (sequence (member_by read) 125 rest) _ (sequence_shrinks (member_by read) member_by_shrinks 125 rest) (λ _ less. omega only less))
+            (cond_below n (eqb byte 110) a_null from_t (word_below n [ 117, 108, 108 ] rest Null omega)
+              (cond_below n (eqb byte 116) a_true from_f (word_below n [ 114, 117, 101 ] rest (Boolean true) omega)
+                (cond_below n (eqb byte 102) a_false a_number (word_below n [ 97, 108, 115, 101 ] rest (Boolean false) omega)
+                  (after_below n n (number (byte ∷ rest)) _ (number_shrinks (byte ∷ rest)) (λ _ less. less)))))))
+
+pub value_shrinks : (depth : ℕ) (text : List ℕ) → Below (length text) (value depth text)
+value_shrinks zero _ = tt
+value_shrinks (suc depth) text =
+    weaker (length (after_space text)) (length text) (value_from (value depth) (after_space text)) (space_shrinks text)
+      (value_from_shrinks (value depth) (value_shrinks depth) (after_space text))
+
+-- ---- What a contract says once there is a result
+
+pub gives_is : {A : Type 0} (spec : Option (A × List ℕ)) (result : Option (A × RefValue (List ℕ))) (it : A × RefValue (List ℕ))
+    → Gives spec result → result ≡ Some it → spec ≡ Some (it.0, it.1.now)
+gives_is _ None _ _ is = cc only is
+gives_is None (Some _) _ wrong _ = absurd wrong
+gives_is (Some spec) (Some got) it (left, right) is =
+    let same : got ≡ it = cc only is in
+    let one : spec.0 ≡ it.0 = sym left ∙ ap (λ g. g.0) same in
+    let two : spec.1 ≡ it.1.now = sym right ∙ ap (λ g. g.1.now) same in
+    ap (λ x. Some (x, spec.1)) one ∙ ap (λ y. Some (it.0, y)) two
+
+pub moves_is : (spec : Option (List ℕ × List ℕ)) (old new : List ℕ) (result : Option (RefValue (List ℕ))) (it : RefValue (List ℕ))
+    → Moves spec old new result → result ≡ Some it → (moved : List ℕ) × (spec ≡ Some (moved, it.now)) × (new ≡ old ++ moved)
+moves_is _ _ _ None _ _ is = cc only is
+moves_is None _ _ (Some _) _ wrong _ = absurd wrong
+moves_is (Some spec) _ _ (Some got) it (left, right) is =
+    let same : got ≡ it = cc only is in
+    let two : spec.1 ≡ it.now = sym right ∙ ap (λ g. g.now) same in
+    (spec.0, ap (λ y. Some (spec.0, y)) two, left)

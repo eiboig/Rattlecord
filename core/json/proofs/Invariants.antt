@@ -2,40 +2,50 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.json.crate.given use
-    array-given, digits-given, literal-given, object-given, same-given, skip_space-given, string-given
-from RattleGenerated.Prelude use length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+    after_word-given, array-given, digits-given, object-given, same-given, skip_space-given, string-given
+from Rattle.json.specs use
+    after_digits, after_space, after_word as spec_after_word, front_digits, items, member, prepend, prepend_all, string as spec_string, value
+from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+
+-- Each loop keeps what is read so far, together with what the rest will give, equal to the whole answer.
 
 abbrev pub skip_space {𝓁} : skip_space-given {𝓁, _}
 skip_space = record {
-  loop-at = λ now. now.start ≤ now.at × (now.start ≤ length now.text.now → now.at ≤ length now.text.now);
-  loop-at-measure = λ now. length now.text - now.at;
+  loop-rest = λ now. after_space now.rest.now ≡ after_space now.text.now;
+  loop-rest-measure = λ now. length now.rest;
 }
 
-abbrev pub literal {𝓁} : literal-given {𝓁, _}
-literal = record {
-  loop-i = λ now. now.i ≤ length now.word.now × now.at + now.i ≤ length now.text.now;
-}
-
-abbrev pub array {𝓁} : array-given {𝓁, _}
-array = record {
-  loop-text = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
-}
-
-abbrev pub object {𝓁} : object-given {𝓁, _}
-object = record {
-  loop-text = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
+abbrev pub after_word {𝓁} : after_word-given {𝓁, _}
+after_word = record {
+  loop-expected = λ now.
+    (spec_after_word now.expected-iterator now.rest.now ≡ spec_after_word now.word.now now.text.now)
+    × length now.rest.now ≤ length now.text.now;
 }
 
 abbrev pub digits {𝓁} : digits-given {𝓁, _}
 digits = record {
-  loop-at = λ now. now.start ≤ now.at × now.at ≤ length now.text.now;
-  loop-at-measure = λ now. length now.text - now.at;
+  loop-rest = λ now.
+    (now.out.old ++ front_digits now.rest.now ≡ now.args.out.old ++ front_digits now.text.now)
+    × (after_digits now.rest.now ≡ after_digits now.text.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub array {𝓁} : array-given {𝓁, _}
+array = record {
+  loop-byte = λ now.
+    prepend_all now.items (items (value now.depth) 93 now.rest.now) ≡ items (value now.depth) 93 now.text.now;
+}
+
+abbrev pub object {𝓁} : object-given {𝓁, _}
+object = record {
+  loop-byte = λ now.
+    prepend_all now.members (items (member now.depth) 125 now.rest.now) ≡ items (member now.depth) 125 now.text.now;
 }
 
 abbrev pub string {𝓁} : string-given {𝓁, _}
 string = record {
-  loop-byte = λ now. now.start < now.at × now.at ≤ length now.text.now;
-  loop-byte-measure = λ now. length now.text - now.at;
+  loop-byte = λ now. prepend now.out (spec_string now.rest.now) ≡ spec_string now.text.now;
+  loop-byte-measure = λ now. length now.rest;
 }
 
 abbrev pub same {𝓁} : same-given {𝓁, _}

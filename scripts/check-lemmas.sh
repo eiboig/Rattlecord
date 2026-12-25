@@ -23,9 +23,13 @@ project() {
 
 mkdir -p "$work"/{prelude,core}/src "$work"/core/src/{Numbers,Text,Lemmas/Numbers}
 project "$work/prelude" prelude
+mkdir -p "$work/ownership/src"
+project "$work/ownership" ownership
+echo 'pub mod References' > "$work/ownership/src/Lib.antt"
+cp "$here/stand-ins/References.antt" "$work/ownership/src/"
 echo 'pub mod Prelude' > "$work/prelude/src/Lib.antt"
 cp "$here/stand-ins/Prelude.antt" "$work/prelude/src/"
-integers=(RattleIntegers "$rattle/logic/semantics/integers" RattleLanguage "$rattle/logic/semantics/language" RattleGenerated "$work/prelude")
+integers=(RattleIntegers "$rattle/logic/semantics/integers" RattleLanguage "$rattle/logic/semantics/language" RattleGenerated "$work/prelude" RattleOwnership "$work/ownership")
 
 # The few modules of core's specs that ours use, as they are.
 project "$work/core" core "${integers[@]}" Rattle.core.specs "$work/core"

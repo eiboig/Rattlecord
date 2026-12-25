@@ -2,8 +2,57 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.json.crate.needs use array-loop-byte-preserved-goal, object-loop-byte-preserved-goal, string-loop-byte-preserved-goal
+from Rattle.json.specs use items, member, piece, prepend, prepend_all, string, value
+from Rattle.json.specs.Lemmas.Facts use gives_is, items_turn, member_by_shrinks, moves_is, string_turn, value_shrinks
+from RattleGenerated.Prelude use Some, eqb, false, refl, ℕ, ◌≡◌, ◌≢◌
 from native.List use get_elem?-eq-none
-from std.List use append-nil, append_assoc
+from std.List use append-nil, append_assoc, ◌∷◌
+from std.Path use ap, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, at_bound, get_elem?-eq-none)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-none)
+
+pub differs : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+differs a b h = grind
+
+pub string-loop-byte-preserved {𝓁} : string-loop-byte-preserved-goal {𝓁}
+string-loop-byte-preserved known =
+    let byte = known.in_ok-byte.field-0.0 in
+    let after = known.in_ok-byte.field-0.1.now in
+    let rest = known.loop-byte.rest.now in
+    let starts : rest ≡ byte ∷ after = grind only (known.first-byte.ensures.value, known.in_ok-byte.is) in
+    let (moved, read, grown) = moves_is (piece rest) known.loop-byte.out known.borrow-piece.new known.piece-rest.result
+      known.in_ok-rest.field-0 known.piece-rest.ensures.value known.in_ok-rest.is in
+    ap (λ out. prepend out (string known.in_ok-rest.field-0.now)) grown
+    ∙ string_turn known.loop-byte.out moved known.in_ok-rest.field-0.now rest byte after starts (differs byte 34 known.if-byte-eq34.is) read
+    ∙ known.loop-byte.invariant
+
+pub array-loop-byte-preserved {𝓁} : array-loop-byte-preserved-goal {𝓁}
+array-loop-byte-preserved known =
+    let it = known.in_ok-it.field-0 in
+    let byte = known.in_ok-byte-2.field-0.0 in
+    let after = known.in_ok-byte-2.field-0.1.now in
+    let rest = known.loop-byte.rest.now in
+    let read = value known.args.depth in
+    let next : read rest ≡ Some (it.0, it.1.now) =
+      gives_is (read rest) known.value-it.result it known.value-it.ensures.value known.in_ok-it.is in
+    let starts : known.skip_space-2.result.now ≡ byte ∷ after = grind only (known.first-byte-2.ensures.value, known.in_ok-byte-2.is) in
+    ap (λ all. prepend_all all (items read 93 after)) known.push.ensures.value
+    ∙ items_turn read (value_shrinks known.args.depth) 93 known.loop-byte.items it.0 rest it.1.now after byte next
+      (sym known.skip_space-2.ensures.value ∙ starts) (differs byte 93 known.if-byte-eq93-2.is) known.if-byte-ne44.is
+    ∙ known.loop-byte.invariant
+
+pub object-loop-byte-preserved {𝓁} : object-loop-byte-preserved-goal {𝓁}
+object-loop-byte-preserved known =
+    let it = known.in_ok-it.field-0 in
+    let byte = known.in_ok-byte-2.field-0.0 in
+    let after = known.in_ok-byte-2.field-0.1.now in
+    let rest = known.loop-byte.rest.now in
+    let read = member known.args.depth in
+    let next : read rest ≡ Some (it.0, it.1.now) =
+      gives_is (read rest) known.member-it.result it known.member-it.ensures.value known.in_ok-it.is in
+    let starts : known.skip_space-2.result.now ≡ byte ∷ after = grind only (known.first-byte-2.ensures.value, known.in_ok-byte-2.is) in
+    ap (λ all. prepend_all all (items read 125 after)) known.push.ensures.value
+    ∙ items_turn read (member_by_shrinks (value known.args.depth) (value_shrinks known.args.depth)) 125 known.loop-byte.members it.0 rest it.1.now after byte next
+      (sym known.skip_space-2.ensures.value ∙ starts) (differs byte 125 known.if-byte-eq125-2.is) known.if-byte-ne44.is
+    ∙ known.loop-byte.invariant
