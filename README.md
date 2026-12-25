@@ -3,7 +3,7 @@
 A Discord library for x86-64 Linux, whose core logic is written in [Rattle](https://github.com/anthropics/rattle), so that the parts that usually break a bot can come with a proof.
 
 > [!WARNING]
-> This is early work. The Rattle code compiles and passes its tests, and the theorems about the specifications are checked. **The Rattle code itself has not been verified yet**, so don't rely on it. See [Status](#status).
+> This is early work. The core is proved to keep its contracts, but the whole has only run against a stand-in for Discord, never the real one. See [Status](#status).
 
 ## How it works
 
@@ -16,17 +16,17 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 
 ## Status
 
-| Part | Code | Specification and its theorems | Code proved to meet it |
-|---|---|---|---|
-| Snowflake IDs | tested, matches Twilight | checked: IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | not yet |
-| Permissions | tested, matches Twilight | checked: owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | not yet |
-| Rate limits | runs in the ping bot, with no tests of its own | checked: at most 50 requests start in any one second. The rules for one bucket are stated, with no theorem yet | not yet |
-| Pipe frames | runs in the ping bot and the probe | checked: decoding an encoded frame gives the same frame | not yet |
-| JSON | runs in the ping bot, with no tests of its own | none yet | not yet |
-| `examples/ping_bot` | answers `!ping` through the edge, against a stand-in for Discord | none | not yet |
-| Edge | tested against a stand-in for Discord, and never against the real one | not applicable, since it is Rust | never |
+`bazel build //...` passes, so Rattle has proved every crate here to keep its contracts. No crate is marked unproved.
 
-These tests ran on executables from the bootstrap's first compiler, linked with `--unproved`. `bazel build` has not run yet.
+| Part | Proved of the code | Theorems about the specification | Tests |
+|---|---|---|---|
+| Snowflake IDs | `parse` gives an ID for exactly the texts that `print` writes, and `created_at` is right | IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | matches Twilight |
+| Permissions | computes exactly what the specification says | owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | matches Twilight |
+| Rate limits | each step does what the specification says | at most 50 requests start in any one second. There is no theorem yet for a whole window of one bucket | only in the ping bot |
+| Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
+| JSON | never panics, never reads past the text, and stops at 64 levels. **Not** that it reads the right value, or that it always ends | none yet | only in the ping bot |
+| `examples/ping_bot` | never panics on any input | none | answers `!ping` through the edge, against a stand-in for Discord |
+| Edge | nothing, since it is Rust | | against a stand-in for Discord |
 
 ## Building
 
@@ -36,7 +36,7 @@ Rattle has no releases, so its compiler has to be built from source once. `RATTL
 scripts/toolchain.sh antt     # only the proof checker, about 20 minutes
 scripts/check-lemmas.sh       # checks the theorems above
 
-scripts/toolchain.sh          # the whole compiler. Rattle asks for 32 GiB of memory and hours of time
+scripts/toolchain.sh          # the whole compiler: about 5 hours on 4 cores with 15 GiB of memory
 bazel build //...             # verifies the Rattle code
 ```
 

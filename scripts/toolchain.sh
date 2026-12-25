@@ -2,7 +2,7 @@
 # Gets the pinned Rattle and Bazel into ../toolchain, and builds Rattle's compiler.
 #
 #   scripts/toolchain.sh antt    only the proof checker: about 20 minutes on 4 cores
-#   scripts/toolchain.sh         all of it: Rattle asks for 32 GiB of memory, and says 4 to 6 hours on 12 cores
+#   scripts/toolchain.sh         all of it: about 5 hours on 4 cores with 15 GiB of memory. Rattle's own advice is 32 GiB
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/env.sh"

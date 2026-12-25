@@ -127,8 +127,8 @@ impl Bot {
     fn on_result(&mut self, payload: &[u8]) {
         let (id, status) = (number(payload, 0, 8), number(payload, 8, 2));
         let flags = number(payload, 10, 1);
-        let limit = number(payload, 11, 4) as u32;
-        let remaining = number(payload, 15, 4) as u32;
+        let limit = (number(payload, 11, 4) % 4_294_967_296) as u32;
+        let remaining = (number(payload, 15, 4) % 4_294_967_296) as u32;
         let (reset_after, retry_after) = (number(payload, 19, 8), number(payload, 27, 8));
         if status == 429 && flags / 16 % 2 == 1 {
             self.global.block(self.now, retry_after);

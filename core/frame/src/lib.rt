@@ -37,7 +37,8 @@ pub fn encode(kind: u8, payload: &[u8]) -> Vec<u8>
 }
 
 pub fn decode(buffer: &[u8]) -> Decoded
-    ensures { specs.Decodes buffer.now result }
+    ensures value { specs.Decodes buffer.now result }
+    ensures within { (kind : _) (payload : _) (taken : _) → result ≡ types.Frame kind payload taken → taken ≤ length buffer.now }
 {
     if buffer.len() < HEADER {
         return Decoded::Incomplete;
