@@ -3,7 +3,7 @@
 A Discord library for x86-64 Linux, whose core logic is written in [Rattle](https://github.com/anthropics/rattle), so that the parts that usually break a bot can come with a proof.
 
 > [!WARNING]
-> This is early work. The core is proved to keep its contracts, but the whole has only run against a stand-in for Discord, never the real one. See [Status](#status).
+> This is early work. The core is proved to keep its contracts, but only its requests have been tried on the real Discord. Its connection for events has only run against a stand-in. See [Status](#status).
 
 ## How it works
 
@@ -18,7 +18,10 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 
 You need a bot token from Discord's [developer portal](https://discord.com/developers/applications), and the bot has to be in one of your servers with the `applications.commands` scope.
 
-`scripts/package.sh` builds the image. Then `/ping` and `/echo` work with
+`scripts/package.sh` builds the image. Then `/ping` and `/echo` work with the command below.
+
+> [!CAUTION]
+> Use a new bot for this. When the example starts, its two commands **replace all global commands** that the bot has.
 
 ```sh
 docker run --rm -e DISCORD_TOKEN rattlecord:0.1.0
@@ -73,7 +76,7 @@ Copy `examples/slash_bot`, which is a whole one, to a new folder in `examples/`,
 |---|---|---|---|
 | Snowflake IDs | `parse` gives an ID for exactly the texts that `print` writes, and `created_at` is right | IDs survive printing and parsing, no two IDs share a text, and a larger ID is never earlier | matches Twilight |
 | Permissions | computes exactly what the specification says | owners and administrators have everything, a member's own allow wins, and without View Channel nothing is left | matches Twilight |
-| Rate limits | each step does what the specification says, and a request starts only if both limits count it | at most 50 requests start in any one second, and a bucket's window never has more than its limit | no 429 in a flood, against a stand-in that enforces limits |
+| Rate limits | each step does what the specification says, and a request starts only if both limits count it | at most 50 requests start in any one second, and a bucket's window never has more than its limit | no 429 in a flood, against a stand-in that enforces limits, nor for 40 messages in 5 channels of the real Discord |
 | Pipe frames | `encode` and `decode` follow the format, and never read past the buffer | decoding an encoded frame gives the same frame | in the ping bot and the probe |
 | JSON | `parse` and `write` compute exactly what the specification says, and never panic. **Not** that they always end | `parse` takes exactly the texts of [the grammar](core/json/specs/Grammar.antt) with at most 64 levels, and gives the value that they spell. What `write` writes reads back as the same value. A number's and a string's own characters are defined by the reader's rules, not by separate ones | matches `serde_json` |
 | Typed events | `READY`, `GUILD_CREATE`, `MESSAGE_CREATE` and `INTERACTION_CREATE`: each field is the one at its place in the JSON, and an event stays raw only if its name is another or a needed field is missing | none | matches Twilight, on events in the documented shapes |

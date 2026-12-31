@@ -1,4 +1,6 @@
 //! A bot with two slash commands: `/ping`, and `/echo`, which says a text back. It needs no privileged intent.
+//!
+//! When it starts, these two replace all global commands that the bot has, so use a new bot to try it.
 
 #![targets("x86_64-linux")]
 
