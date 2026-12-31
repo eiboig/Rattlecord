@@ -2,8 +2,10 @@
 
 A Discord library for x86-64 Linux, whose core logic is written in [Rattle](https://github.com/anthropics/rattle), so that the parts that usually break a bot can come with a proof.
 
+By [eiboig](https://github.com/eiboig).
+
 > [!WARNING]
-> This is early work. The core is proved to keep its contracts, but only its requests have been tried on the real Discord. Its connection for events has only run against a stand-in. See [Status](#status).
+> This is early work. The core is proved to keep its contracts, and sending messages and registering commands work on the real Discord. Receiving events and answering a command have only run against a stand-in. See [Status](#status).
 
 ## How it works
 
@@ -18,16 +20,16 @@ Two programs talk over a pipe. Rattle has no TLS, and calling another language w
 
 You need a bot token from Discord's [developer portal](https://discord.com/developers/applications), and the bot has to be in one of your servers with the `applications.commands` scope.
 
-`scripts/package.sh` builds the image. Then `/ping` and `/echo` work with the command below.
+Download the programs from [Releases](https://github.com/eiboig/Rattlecord/releases) and unpack them. Then `/ping` and `/echo` work with the command below.
 
 > [!CAUTION]
 > Use a new bot for this. When the example starts, its two commands **replace all global commands** that the bot has.
 
 ```sh
-docker run --rm -e DISCORD_TOKEN rattlecord:0.1.0
+DISCORD_TOKEN=... ./rattlecord-edge ./slash_bot
 ```
 
-It runs without Docker too: `DISCORD_TOKEN=... ./rattlecord-edge ./slash_bot`.
+There is a container image too, which `scripts/package.sh` builds: `docker run --rm -e DISCORD_TOKEN rattlecord:0.1.0`.
 
 | Variable | Meaning |
 |---|---|
@@ -116,4 +118,4 @@ bazel build //...             # verifies the Rattle code
 
 ## License
 
-[Apache-2.0](LICENSE). Anyone may use, change and sell it, as long as they keep the license and [NOTICE](NOTICE), and say what they changed. Unless you say otherwise, what you contribute is under the same license.
+Copyright 2026 eiboig, under [Apache-2.0](LICENSE). Anyone may use, change and sell it, as long as they keep the license and [NOTICE](NOTICE), and say what they changed. Unless you say otherwise, what you contribute is under the same license.
