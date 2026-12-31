@@ -2,6 +2,7 @@
 name = "rattlecord-edge"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "The network side of Rattlecord: it moves bytes between Discord and a proven Rattle core"
 publish = false
 

@@ -5,6 +5,7 @@
 FROM scratch
 COPY rattlecord-edge /rattlecord-edge
 COPY slash_bot /core
-COPY LICENSES.txt /LICENSES.txt
+LABEL org.opencontainers.image.licenses=Apache-2.0 org.opencontainers.image.source=https://github.com/eiboig/Rattlecord
+COPY LICENSE NOTICE LICENSES.txt /
 USER 65534:65534
 ENTRYPOINT ["/rattlecord-edge", "/core"]

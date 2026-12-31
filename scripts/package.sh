@@ -17,7 +17,7 @@ rm -rf dist
 mkdir -p "$folder"
 install -m 755 edge/target/$target/release/rattlecord-edge bazel-bin/examples/{ping_bot/ping_bot,slash_bot/slash_bot} "$folder"
 python3 scripts/licenses.py "$toolchain/rattle" edge > "$folder/LICENSES.txt"
-cp README.md CHANGELOG.md docs/PROTOCOL.md "$folder"
+cp LICENSE NOTICE README.md CHANGELOG.md docs/PROTOCOL.md "$folder"
 tar -C dist --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -czf "$folder.tar.gz" "$(basename "$folder")"
 (cd dist && sha256sum "$(basename "$folder").tar.gz" > SHA256SUMS)
 if docker info > /dev/null 2>&1; then

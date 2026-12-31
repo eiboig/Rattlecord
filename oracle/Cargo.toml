@@ -2,6 +2,7 @@
 name = "rattlecord-oracle"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Compares the Rattle core with Twilight"
 publish = false
 

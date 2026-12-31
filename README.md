@@ -110,3 +110,7 @@ bazel build //...             # verifies the Rattle code
 - The edge, Discord itself, and Rattle's own [trusted base and known holes](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md). Rattle is an unmaintained research preview, which its authors say not to use in production.
 - Running out of memory or stack. Frames are limited to 16 MiB and JSON to 64 levels for that reason.
 - Whether a specification says the right thing. They are short, so please read them: `core/*/specs/Lib.antt`, and for JSON `core/json/specs/Grammar.antt`.
+
+## License
+
+[Apache-2.0](LICENSE). Anyone may use, change and sell it, as long as they keep the license and [NOTICE](NOTICE), and say what they changed. Unless you say otherwise, what you contribute is under the same license.
